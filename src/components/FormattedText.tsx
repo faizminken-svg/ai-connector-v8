@@ -14,7 +14,11 @@ import {
   X,
 } from 'lucide-react';
 import {
+  buildHtmlPreviewSrcDoc,
+  buildReactPreviewSrcDoc,
+  getCodeFileMeta,
   isPreviewableHtmlCode,
+  isPreviewableReactCode,
   parseMarkdownBlocks,
   type InlineSegment,
 } from '../lib/formatMarkdown';
@@ -25,14 +29,14 @@ function InlineContent({ segments }: { segments: InlineSegment[] }) {
       {segments.map((seg, idx) => {
         if (seg.type === 'bold') {
           return (
-            <strong key={idx} className="font-semibold text-slate-900">
+            <strong key={idx} className="font-semibold text-slate-900 dark:text-slate-50">
               {seg.value}
             </strong>
           );
         }
         if (seg.type === 'italic') {
           return (
-            <em key={idx} className="italic text-slate-800">
+            <em key={idx} className="italic text-slate-800 dark:text-slate-200">
               {seg.value}
             </em>
           );
@@ -41,7 +45,7 @@ function InlineContent({ segments }: { segments: InlineSegment[] }) {
           return (
             <code
               key={idx}
-              className="rounded bg-slate-100 px-1.5 py-0.5 font-mono text-xs text-slate-800"
+              className="rounded bg-slate-100 px-1.5 py-0.5 font-mono text-xs text-slate-800 dark:bg-slate-800 dark:text-slate-200"
             >
               {seg.value}
             </code>
@@ -54,7 +58,7 @@ function InlineContent({ segments }: { segments: InlineSegment[] }) {
               href={seg.href}
               target="_blank"
               rel="noopener noreferrer"
-              className="font-medium text-blue-600 underline decoration-blue-300 underline-offset-2 hover:text-blue-700"
+              className="font-medium text-blue-600 underline decoration-blue-300 underline-offset-2 hover:text-blue-700 dark:text-blue-400 dark:decoration-blue-700 dark:hover:text-blue-300"
             >
               {seg.label}
             </a>
@@ -66,40 +70,7 @@ function InlineContent({ segments }: { segments: InlineSegment[] }) {
   );
 }
 
-function buildPreviewSrcDoc(
-  language: string,
-  code: string,
-  extraCss = '',
-  extraJs = '',
-): string {
-  const trimmed = code.trim();
-  const lower = trimmed.toLowerCase();
-
-  if (language.toLowerCase() === 'svg' || lower.startsWith('<svg')) {
-    return `<!DOCTYPE html><html><head><meta charset="utf-8" /><style>html,body{margin:0;padding:16px;min-height:100vh;display:flex;align-items:center;justify-content:center;background:#ffffff;box-sizing:border-box;}svg{width:100%;max-width:100%;max-height:90vh;height:auto;}</style></head><body>${trimmed}</body></html>`;
-  }
-
-  let doc = trimmed;
-  if (!lower.includes('<!doctype') && !lower.includes('<html')) {
-    doc = `<!DOCTYPE html><html><head><meta charset="utf-8" /><meta name="viewport" content="width=device-width,initial-scale=1" /></head><body>${trimmed}</body></html>`;
-  }
-
-  if (extraCss && !doc.includes(extraCss.slice(0, 40))) {
-    const styleTag = `<style>\n${extraCss}\n</style>`;
-    doc = doc.includes('</head>')
-      ? doc.replace('</head>', `${styleTag}\n</head>`)
-      : `${styleTag}\n${doc}`;
-  }
-
-  if (extraJs && !doc.includes(extraJs.slice(0, 40))) {
-    const scriptTag = `<script>\n${extraJs}\n</script>`;
-    doc = doc.includes('</body>')
-      ? doc.replace('</body>', `${scriptTag}\n</body>`)
-      : `${doc}\n${scriptTag}`;
-  }
-
-  return doc;
-}
+// Preview srcdoc builders imported from ../lib/formatMarkdown
 
 function inferImageFilename(src: string): string {
   if (src.startsWith('data:image/webp')) return 'ai-image.webp';
@@ -130,10 +101,10 @@ function ImageBlockView({ alt, src }: { alt: string; src: string }) {
 
   return (
     <>
-      <figure className="overflow-hidden rounded-lg border border-slate-200 bg-slate-50">
-        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 bg-white px-3 py-1.5 text-xs">
-          <span className="inline-flex min-w-0 items-center gap-1.5 font-medium text-slate-700">
-            <ImageIcon className="h-3.5 w-3.5 shrink-0 text-blue-600" aria-hidden="true" />
+      <figure className="overflow-hidden rounded-lg border border-slate-200 bg-slate-50 dark:border-slate-800 dark:bg-[#111317]">
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 bg-white px-3 py-1.5 text-xs dark:border-slate-800 dark:bg-[#161920]">
+          <span className="inline-flex min-w-0 items-center gap-1.5 font-medium text-slate-700 dark:text-slate-200">
+            <ImageIcon className="h-3.5 w-3.5 shrink-0 text-blue-600 dark:text-blue-400" aria-hidden="true" />
             <span className="truncate">{alt || 'Generated Image'}</span>
           </span>
           <div className="flex items-center gap-1.5">
@@ -141,7 +112,7 @@ function ImageBlockView({ alt, src }: { alt: string; src: string }) {
               <button
                 type="button"
                 onClick={() => setZoomed(true)}
-                className="inline-flex items-center gap-1 rounded border border-slate-200 bg-slate-50 px-2 py-1 text-xs font-medium text-slate-700 hover:bg-slate-100 whitespace-nowrap"
+                className="inline-flex items-center gap-1 rounded border border-slate-200 bg-slate-50 px-2 py-1 text-xs font-medium text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:bg-[#1a1d24] dark:text-slate-200 dark:hover:bg-slate-800 whitespace-nowrap"
               >
                 <Maximize2 className="h-3 w-3" aria-hidden="true" />
                 <span>Expand</span>
@@ -151,7 +122,7 @@ function ImageBlockView({ alt, src }: { alt: string; src: string }) {
               <button
                 type="button"
                 onClick={handleDownloadImage}
-                className="inline-flex items-center gap-1 rounded border border-slate-200 bg-slate-50 px-2 py-1 text-xs font-medium text-slate-700 hover:bg-slate-100 whitespace-nowrap"
+                className="inline-flex items-center gap-1 rounded border border-slate-200 bg-slate-50 px-2 py-1 text-xs font-medium text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:bg-[#1a1d24] dark:text-slate-200 dark:hover:bg-slate-800 whitespace-nowrap"
               >
                 <Download className="h-3 w-3" aria-hidden="true" />
                 <span>Download</span>
@@ -161,7 +132,7 @@ function ImageBlockView({ alt, src }: { alt: string; src: string }) {
                 href={src}
                 target="_blank"
                 rel="noopener noreferrer"
-                className="inline-flex items-center gap-1 rounded border border-slate-200 bg-slate-50 px-2 py-1 text-xs font-medium text-slate-700 hover:bg-slate-100 whitespace-nowrap"
+                className="inline-flex items-center gap-1 rounded border border-slate-200 bg-slate-50 px-2 py-1 text-xs font-medium text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:bg-[#1a1d24] dark:text-slate-200 dark:hover:bg-slate-800 whitespace-nowrap"
               >
                 <ExternalLink className="h-3 w-3" aria-hidden="true" />
                 <span>Open Image</span>
@@ -171,21 +142,21 @@ function ImageBlockView({ alt, src }: { alt: string; src: string }) {
         </div>
 
         {loadFailed ? (
-          <div className="p-4 text-xs text-slate-600">
+          <div className="p-4 text-xs text-slate-600 dark:text-slate-400">
             Could not display external image directly in this frame.{' '}
             {isHttp && (
               <a
                 href={src}
                 target="_blank"
                 rel="noopener noreferrer"
-                className="font-semibold text-blue-600 underline hover:text-blue-700"
+                className="font-semibold text-blue-600 underline hover:text-blue-700 dark:text-blue-400"
               >
                 Open image in new tab
               </a>
             )}
           </div>
         ) : (
-          <div className="flex items-center justify-center bg-slate-100/70 p-2">
+          <div className="flex items-center justify-center bg-slate-100/70 p-2 dark:bg-[#0d0f14]">
             <img
               src={src}
               alt={alt || 'Generated AI image'}
@@ -240,10 +211,10 @@ function VideoBlockView({ title, src }: { title: string; src: string }) {
   const isHttp = /^https?:\/\//i.test(src);
 
   return (
-    <figure className="overflow-hidden rounded-lg border border-slate-200 bg-slate-50">
-      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 bg-white px-3 py-1.5 text-xs">
-        <span className="inline-flex min-w-0 items-center gap-1.5 font-medium text-slate-700">
-          <Film className="h-3.5 w-3.5 shrink-0 text-blue-600" aria-hidden="true" />
+    <figure className="overflow-hidden rounded-lg border border-slate-200 bg-slate-50 dark:border-slate-800 dark:bg-[#111317]">
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 bg-white px-3 py-1.5 text-xs dark:border-slate-800 dark:bg-[#161920]">
+        <span className="inline-flex min-w-0 items-center gap-1.5 font-medium text-slate-700 dark:text-slate-200">
+          <Film className="h-3.5 w-3.5 shrink-0 text-blue-600 dark:text-blue-400" aria-hidden="true" />
           <span className="truncate">{title}</span>
         </span>
         <a
@@ -251,20 +222,20 @@ function VideoBlockView({ title, src }: { title: string; src: string }) {
           target="_blank"
           rel="noopener noreferrer"
           download={isHttp ? undefined : 'ai-video.mp4'}
-          className="inline-flex items-center gap-1 rounded border border-slate-200 bg-slate-50 px-2 py-1 text-xs font-medium text-slate-700 hover:bg-slate-100 whitespace-nowrap"
+          className="inline-flex items-center gap-1 rounded border border-slate-200 bg-slate-50 px-2 py-1 text-xs font-medium text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:bg-[#1a1d24] dark:text-slate-200 dark:hover:bg-slate-800 whitespace-nowrap"
         >
           <ExternalLink className="h-3 w-3" aria-hidden="true" />
           <span>{isHttp ? 'Open Video' : 'Download Video'}</span>
         </a>
       </div>
       {failed ? (
-        <div className="p-4 text-xs text-slate-600">
+        <div className="p-4 text-xs text-slate-600 dark:text-slate-400">
           Could not play this video directly inside the card.{' '}
           <a
             href={src}
             target="_blank"
             rel="noopener noreferrer"
-            className="font-semibold text-blue-600 underline hover:text-blue-700"
+            className="font-semibold text-blue-600 underline hover:text-blue-700 dark:text-blue-400"
           >
             Open video in new tab
           </a>
@@ -286,17 +257,17 @@ function VideoBlockView({ title, src }: { title: string; src: string }) {
 
 function AudioBlockView({ title, src }: { title: string; src: string }) {
   return (
-    <div className="rounded-lg border border-slate-200 bg-slate-50 p-3">
+    <div className="rounded-lg border border-slate-200 bg-slate-50 p-3 dark:border-slate-800 dark:bg-[#111317]">
       <div className="mb-2 flex items-center justify-between gap-2 text-xs">
-        <span className="inline-flex min-w-0 items-center gap-1.5 font-medium text-slate-700">
-          <Volume2 className="h-3.5 w-3.5 shrink-0 text-blue-600" aria-hidden="true" />
+        <span className="inline-flex min-w-0 items-center gap-1.5 font-medium text-slate-700 dark:text-slate-200">
+          <Volume2 className="h-3.5 w-3.5 shrink-0 text-blue-600 dark:text-blue-400" aria-hidden="true" />
           <span className="truncate">{title}</span>
         </span>
         <a
           href={src}
           target="_blank"
           rel="noopener noreferrer"
-          className="inline-flex items-center gap-1 rounded border border-slate-200 bg-white px-2 py-1 text-xs font-medium text-slate-700 hover:bg-slate-100 whitespace-nowrap"
+          className="inline-flex items-center gap-1 rounded border border-slate-200 bg-white px-2 py-1 text-xs font-medium text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:bg-[#1a1d24] dark:text-slate-200 dark:hover:bg-slate-800 whitespace-nowrap"
         >
           <Download className="h-3 w-3" aria-hidden="true" />
           <span>Download</span>
@@ -313,14 +284,14 @@ function FileBlockView({ filename, src }: { filename: string; src: string }) {
   const extLabel = extMatch ? extMatch[1].toUpperCase() : 'FILE';
 
   return (
-    <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-slate-200 bg-slate-50 px-3.5 py-2.5">
+    <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-slate-200 bg-slate-50 px-3.5 py-2.5 dark:border-slate-800 dark:bg-[#111317]">
       <div className="flex min-w-0 flex-1 items-center gap-2.5">
-        <span className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-md border border-slate-200 bg-white font-mono text-[10px] font-semibold text-slate-700">
+        <span className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-md border border-slate-200 bg-white font-mono text-[10px] font-semibold text-slate-700 dark:border-slate-700 dark:bg-[#1a1d24] dark:text-slate-200">
           {extLabel}
         </span>
         <div className="min-w-0">
-          <p className="truncate text-xs font-semibold text-slate-900">{filename}</p>
-          <p className="text-[11px] text-slate-500">AI generated attachment</p>
+          <p className="truncate text-xs font-semibold text-slate-900 dark:text-slate-100">{filename}</p>
+          <p className="text-[11px] text-slate-500 dark:text-slate-400">AI generated attachment</p>
         </div>
       </div>
       <a
@@ -328,7 +299,7 @@ function FileBlockView({ filename, src }: { filename: string; src: string }) {
         download={isHttp ? undefined : filename}
         target="_blank"
         rel="noopener noreferrer"
-        className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-800 hover:bg-slate-100 whitespace-nowrap"
+        className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-800 hover:bg-slate-100 dark:border-slate-700 dark:bg-[#1a1d24] dark:text-slate-200 dark:hover:bg-slate-800 whitespace-nowrap"
       >
         {isHttp ? (
           <>
@@ -362,12 +333,21 @@ function CodeBlockView({
   const [expandedModal, setExpandedModal] = useState(false);
   const [previewKey, setPreviewKey] = useState(0);
 
+  const fileMeta = useMemo(() => getCodeFileMeta(language, code), [language, code]);
   const canPreviewHtml = isPreviewableHtmlCode(language, code);
+  const canPreviewReact = !canPreviewHtml && isPreviewableReactCode(language, code);
+  const canPreview = canPreviewHtml || canPreviewReact;
   const isSvg = language.toLowerCase() === 'svg' || code.trim().toLowerCase().startsWith('<svg');
-  const previewSrcDoc = useMemo(
-    () => (canPreviewHtml ? buildPreviewSrcDoc(language, code, pairedCss, pairedJs) : ''),
-    [canPreviewHtml, language, code, pairedCss, pairedJs],
-  );
+
+  const previewSrcDoc = useMemo(() => {
+    if (canPreviewHtml) {
+      return buildHtmlPreviewSrcDoc(language, code, pairedCss, pairedJs);
+    }
+    if (canPreviewReact) {
+      return buildReactPreviewSrcDoc(code, pairedCss);
+    }
+    return '';
+  }, [canPreviewHtml, canPreviewReact, language, code, pairedCss, pairedJs]);
 
   const handleCopy = async () => {
     try {
@@ -379,16 +359,17 @@ function CodeBlockView({
     }
   };
 
-  const handleDownloadHtml = () => {
+  const handleDownloadCodeFile = () => {
     try {
-      const content = isSvg ? code : previewSrcDoc;
-      const blob = new Blob([content], {
-        type: isSvg ? 'image/svg+xml;charset=utf-8' : 'text/html;charset=utf-8',
-      });
+      const content =
+        canPreviewHtml && !isSvg && pairedCss && !code.toLowerCase().includes('<html')
+          ? previewSrcDoc
+          : code;
+      const blob = new Blob([content], { type: fileMeta.mimeType });
       const url = URL.createObjectURL(blob);
       const a = document.createElement('a');
       a.href = url;
-      a.download = isSvg ? 'ai-graphic.svg' : 'ai-website.html';
+      a.download = fileMeta.filename;
       a.rel = 'noopener';
       document.body.appendChild(a);
       a.click();
@@ -404,10 +385,10 @@ function CodeBlockView({
       <div className="overflow-hidden rounded-lg border border-slate-200 bg-slate-950 text-slate-100">
         <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800 bg-slate-900 px-3 py-1.5 text-xs">
           <span className="font-mono font-medium uppercase tracking-wide text-slate-300">
-            {language || 'code'}
+            {fileMeta.label}
           </span>
           <div className="flex flex-wrap items-center gap-1.5">
-            {canPreviewHtml && (
+            {canPreview && (
               <>
                 <button
                   type="button"
@@ -446,16 +427,16 @@ function CodeBlockView({
                     </button>
                   </>
                 )}
-                <button
-                  type="button"
-                  onClick={handleDownloadHtml}
-                  className="inline-flex items-center gap-1 rounded bg-slate-800 px-2 py-1 text-xs font-medium text-slate-200 hover:bg-slate-700 whitespace-nowrap"
-                >
-                  <Download className="h-3 w-3" aria-hidden="true" />
-                  <span>{isSvg ? 'Download .svg' : 'Download .html'}</span>
-                </button>
               </>
             )}
+            <button
+              type="button"
+              onClick={handleDownloadCodeFile}
+              className="inline-flex items-center gap-1 rounded bg-slate-800 px-2 py-1 text-xs font-medium text-slate-200 hover:bg-slate-700 whitespace-nowrap"
+            >
+              <Download className="h-3 w-3" aria-hidden="true" />
+              <span>Download .{fileMeta.ext}</span>
+            </button>
             <button
               type="button"
               onClick={handleCopy}
@@ -476,10 +457,10 @@ function CodeBlockView({
           </div>
         </div>
 
-        {showPreview && canPreviewHtml ? (
+        {showPreview && canPreview ? (
           <iframe
             key={previewKey}
-            title="Generated Website Preview"
+            title={canPreviewReact ? 'Generated React Preview' : 'Generated Website Preview'}
             srcDoc={previewSrcDoc}
             sandbox="allow-scripts"
             className="h-[380px] w-full bg-white"
@@ -491,7 +472,7 @@ function CodeBlockView({
         )}
       </div>
 
-      {expandedModal && canPreviewHtml && (
+      {expandedModal && canPreview && (
         <div
           role="dialog"
           aria-modal="true"
@@ -505,16 +486,16 @@ function CodeBlockView({
           >
             <header className="flex items-center justify-between border-b border-slate-200 px-4 py-3">
               <span className="text-sm font-semibold text-slate-900">
-                Full Live Preview
+                Full Live Preview ({fileMeta.filename})
               </span>
               <div className="flex items-center gap-2">
                 <button
                   type="button"
-                  onClick={handleDownloadHtml}
+                  onClick={handleDownloadCodeFile}
                   className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50"
                 >
                   <Download className="h-3.5 w-3.5" aria-hidden="true" />
-                  <span>{isSvg ? 'Download .svg' : 'Download .html'}</span>
+                  <span>Download .{fileMeta.ext}</span>
                 </button>
                 <button
                   type="button"
@@ -563,7 +544,7 @@ export function FormattedText({ text }: { text: string }) {
   );
 
   return (
-    <div className="space-y-2.5 text-sm leading-relaxed text-slate-800">
+    <div className="space-y-2.5 text-sm leading-relaxed text-slate-800 dark:text-slate-200">
       {blocks.map((block, idx) => {
         if (block.type === 'image') {
           return <ImageBlockView key={idx} alt={block.alt} src={block.src} />;
@@ -589,11 +570,11 @@ export function FormattedText({ text }: { text: string }) {
           );
         }
         if (block.type === 'hr') {
-          return <hr key={idx} className="my-2 border-slate-200" />;
+          return <hr key={idx} className="my-2 border-slate-200 dark:border-slate-800" />;
         }
         if (block.type === 'heading') {
           return (
-            <h4 key={idx} className="pt-1 text-sm font-semibold text-slate-900">
+            <h4 key={idx} className="pt-1 text-sm font-semibold text-slate-900 dark:text-slate-50">
               <InlineContent segments={block.segments} />
             </h4>
           );
@@ -602,7 +583,7 @@ export function FormattedText({ text }: { text: string }) {
           return (
             <blockquote
               key={idx}
-              className="rounded-lg border border-slate-200 bg-slate-50 px-3.5 py-2.5 text-sm text-slate-700"
+              className="rounded-lg border border-slate-200 bg-slate-50 px-3.5 py-2.5 text-sm text-slate-700 dark:border-slate-800 dark:bg-[#111317] dark:text-slate-300"
             >
               {block.lines.map((qLine, qIdx) => (
                 <p key={qIdx}>
@@ -614,10 +595,10 @@ export function FormattedText({ text }: { text: string }) {
         }
         if (block.type === 'table') {
           return (
-            <div key={idx} className="overflow-x-auto rounded-lg border border-slate-200">
+            <div key={idx} className="overflow-x-auto rounded-lg border border-slate-200 dark:border-slate-800">
               <table className="w-full border-collapse text-left text-xs">
                 <thead>
-                  <tr className="border-b border-slate-200 bg-slate-50 font-semibold text-slate-700">
+                  <tr className="border-b border-slate-200 bg-slate-50 font-semibold text-slate-700 dark:border-slate-800 dark:bg-[#111317] dark:text-slate-200">
                     {block.headers.map((cell, cIdx) => (
                       <th key={cIdx} className="px-3 py-2">
                         <InlineContent segments={cell} />
@@ -625,11 +606,11 @@ export function FormattedText({ text }: { text: string }) {
                     ))}
                   </tr>
                 </thead>
-                <tbody className="divide-y divide-slate-100 bg-white">
+                <tbody className="divide-y divide-slate-100 bg-white dark:divide-slate-800 dark:bg-[#1a1d24]">
                   {block.rows.map((row, rIdx) => (
-                    <tr key={rIdx} className="hover:bg-slate-50/70">
+                    <tr key={rIdx} className="hover:bg-slate-50/70 dark:hover:bg-[#111317]/60">
                       {row.map((cell, cIdx) => (
-                        <td key={cIdx} className="px-3 py-2 text-slate-700">
+                        <td key={cIdx} className="px-3 py-2 text-slate-700 dark:text-slate-300">
                           <InlineContent segments={cell} />
                         </td>
                       ))}

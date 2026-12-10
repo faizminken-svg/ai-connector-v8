@@ -36,7 +36,7 @@ export function ChannelDirectoryView({
     const objectUrl = URL.createObjectURL(blob);
     const link = document.createElement('a');
     link.href = objectUrl;
-    link.download = 'promptbridge-ai-urls.json';
+    link.download = 'kaal-ai-urls.json';
     link.click();
     URL.revokeObjectURL(objectUrl);
   };
@@ -45,11 +45,11 @@ export function ChannelDirectoryView({
     <section className="mx-auto max-w-[1160px] space-y-5 p-4 sm:p-6">
       <div className="flex flex-wrap items-center justify-between gap-4">
         <div>
-          <h1 className="font-display text-2xl font-bold text-slate-900">
+          <h1 className="font-display text-2xl font-bold text-slate-900 dark:text-slate-50">
             Connected AI Websites
           </h1>
-          <p className="mt-1 text-sm text-slate-600">
-            Manage uploaded AI website URLs, switch between Browser Connector Tab and Embedded Frame, or export your list.
+          <p className="mt-1 text-sm text-slate-600 dark:text-slate-400">
+            Manage AI website URLs, toggle active channels, switch between Browser Connector Tab and Embedded Frame, or export your list.
           </p>
         </div>
 
@@ -58,7 +58,7 @@ export function ChannelDirectoryView({
             type="button"
             onClick={handleExportJson}
             disabled={channels.length === 0}
-            className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3.5 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-50 whitespace-nowrap"
+            className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3.5 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-50 dark:border-slate-700 dark:bg-[#1a1d24] dark:text-slate-200 dark:hover:bg-slate-800 whitespace-nowrap"
           >
             <Download className="h-3.5 w-3.5" aria-hidden="true" />
             <span>Export JSON</span>
@@ -66,7 +66,7 @@ export function ChannelDirectoryView({
           <button
             type="button"
             onClick={() => onOpenAddModal('upload')}
-            className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3.5 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50 whitespace-nowrap"
+            className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3.5 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-[#1a1d24] dark:text-slate-200 dark:hover:bg-slate-800 whitespace-nowrap"
           >
             <Upload className="h-3.5 w-3.5" aria-hidden="true" />
             <span>Upload File</span>
@@ -82,7 +82,7 @@ export function ChannelDirectoryView({
         </div>
       </div>
 
-      <div className="flex items-center gap-2 rounded-lg border border-slate-200 bg-white px-3 py-2">
+      <div className="flex items-center gap-2 rounded-lg border border-slate-200 bg-white px-3 py-2 dark:border-slate-800 dark:bg-[#1a1d24]">
         <Search className="h-4 w-4 text-slate-400" aria-hidden="true" />
         <label htmlFor="channel-directory-search" className="sr-only">
           Search connected AI URLs
@@ -93,14 +93,14 @@ export function ChannelDirectoryView({
           value={search}
           onChange={(e) => setSearch(e.target.value)}
           placeholder="Filter channels by name or URL..."
-          className="w-full bg-transparent text-sm text-slate-900 placeholder:text-slate-400 focus:outline-none"
+          className="w-full bg-transparent text-sm text-slate-900 placeholder:text-slate-400 focus:outline-none dark:text-slate-100 dark:placeholder:text-slate-500"
         />
       </div>
 
-      <div className="overflow-x-auto rounded-xl border border-slate-200 bg-white">
+      <div className="overflow-x-auto rounded-xl border border-slate-200 bg-white dark:border-slate-800 dark:bg-[#1a1d24]">
         <table className="w-full border-collapse text-left text-sm">
           <thead>
-            <tr className="border-b border-slate-200 bg-slate-50 text-xs font-semibold text-slate-600">
+            <tr className="border-b border-slate-200 bg-slate-50 text-xs font-semibold text-slate-600 dark:border-slate-800 dark:bg-[#14171e] dark:text-slate-300">
               <th className="px-4 py-3">Active</th>
               <th className="px-4 py-3">Website</th>
               <th className="px-4 py-3">URL</th>
@@ -108,34 +108,34 @@ export function ChannelDirectoryView({
               <th className="px-4 py-3 text-right">Actions</th>
             </tr>
           </thead>
-          <tbody className="divide-y divide-slate-100">
+          <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
             {filtered.length === 0 ? (
               <tr>
-                <td colSpan={5} className="px-4 py-8 text-center text-sm text-slate-500">
+                <td colSpan={5} className="px-4 py-8 text-center text-sm text-slate-500 dark:text-slate-400">
                   No matching AI URLs found.
                 </td>
               </tr>
             ) : (
               filtered.map((channel) => (
-                <tr key={channel.id} className="hover:bg-slate-50/80">
+                <tr key={channel.id} className="hover:bg-slate-50/80 dark:hover:bg-[#111317]/60">
                   <td className="px-4 py-2.5">
                     <input
                       type="checkbox"
                       checked={channel.enabled}
                       onChange={() => onToggleChannel(channel.id)}
                       aria-label={`Toggle ${channel.name} active state`}
-                      className="h-4 w-4 rounded border-slate-300 text-blue-600"
+                      className="h-4 w-4 rounded border-slate-300 text-blue-600 dark:border-slate-600"
                     />
                   </td>
                   <td className="px-4 py-2.5">
                     <div className="flex items-center gap-2.5">
                       <ProviderMark provider={channel.provider} name={channel.name} />
-                      <span className="font-medium text-slate-900 whitespace-nowrap">
+                      <span className="font-medium text-slate-900 dark:text-slate-100 whitespace-nowrap">
                         {channel.name}
                       </span>
                     </div>
                   </td>
-                  <td className="px-4 py-2.5 font-mono text-xs text-slate-600">
+                  <td className="px-4 py-2.5 font-mono text-xs text-slate-600 dark:text-slate-400">
                     <span className="block max-w-[280px] truncate">{channel.url}</span>
                   </td>
                   <td className="px-4 py-2.5">
@@ -145,7 +145,7 @@ export function ChannelDirectoryView({
                       onChange={(e) =>
                         onChangeMode(channel.id, e.target.value as ChannelMode)
                       }
-                      className="rounded-md border border-slate-200 bg-white px-2.5 py-1 text-xs text-slate-700 focus:border-blue-600 focus:outline-none"
+                      className="rounded-md border border-slate-200 bg-white px-2.5 py-1 text-xs text-slate-700 focus:border-blue-600 focus:outline-none dark:border-slate-700 dark:bg-[#111317] dark:text-slate-200"
                     >
                       <option value="browser-bridge">Browser Connector Tab</option>
                       <option value="embedded-frame">Embedded Frame (iframe)</option>
@@ -158,7 +158,7 @@ export function ChannelDirectoryView({
                         target="_blank"
                         rel="noopener noreferrer"
                         aria-label={`Open ${channel.name}`}
-                        className="inline-flex h-8 w-8 items-center justify-center rounded-md text-slate-500 hover:bg-slate-100 hover:text-slate-900"
+                        className="inline-flex h-8 w-8 items-center justify-center rounded-md text-slate-500 hover:bg-slate-100 hover:text-slate-900 dark:text-slate-400 dark:hover:bg-slate-800 dark:hover:text-white"
                       >
                         <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
                       </a>
@@ -166,7 +166,7 @@ export function ChannelDirectoryView({
                         type="button"
                         onClick={() => onRemoveChannel(channel.id)}
                         aria-label={`Delete ${channel.name}`}
-                        className="inline-flex h-8 w-8 items-center justify-center rounded-md text-slate-400 hover:bg-red-50 hover:text-red-600"
+                        className="inline-flex h-8 w-8 items-center justify-center rounded-md text-slate-400 hover:bg-red-50 hover:text-red-600 dark:hover:bg-red-950/40 dark:hover:text-red-400"
                       >
                         <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
                       </button>

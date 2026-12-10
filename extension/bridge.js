@@ -7,7 +7,7 @@
     return;
   }
 
-  const EXTENSION_VERSION = '1.0.8';
+  const EXTENSION_VERSION = '1.0.10';
   let port = null;
   let tornDown = false;
   const recentDispatchKeys = new Map();
@@ -225,6 +225,7 @@
           type: 'DISPATCH_PROMPT',
           runId: data.runId,
           prompt: data.prompt,
+          attachments: Array.isArray(data.attachments) ? data.attachments : [],
           channels: data.channels,
         },
         data.runId,

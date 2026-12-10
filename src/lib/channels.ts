@@ -36,9 +36,21 @@ export interface ChannelResponse {
   latencyMs: number;
 }
 
+export type AttachmentKind = 'image' | 'video' | 'file';
+
+export interface PromptAttachment {
+  id: string;
+  name: string;
+  mimeType: string;
+  size: number;
+  kind: AttachmentKind;
+  dataUrl: string;
+}
+
 export interface PromptRun {
   id: string;
   prompt: string;
+  attachments?: PromptAttachment[];
   createdAt: number;
   results: ChannelResponse[];
 }

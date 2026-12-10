@@ -250,18 +250,18 @@ export function AddChannelModal({
       onClick={onClose}
     >
       <div
-        className="max-h-[90vh] w-full max-w-xl overflow-y-auto rounded-xl border border-slate-200 bg-white shadow-xl"
+        className="max-h-[90vh] w-full max-w-xl overflow-y-auto rounded-xl border border-slate-200 bg-white shadow-xl dark:border-slate-800 dark:bg-[#1a1d24]"
         onClick={(e) => e.stopPropagation()}
       >
-        <header className="flex items-center justify-between border-b border-slate-200 px-5 py-4">
+        <header className="flex items-center justify-between border-b border-slate-200 px-5 py-4 dark:border-slate-800">
           <div>
             <h2
               id="add-channel-modal-title"
-              className="font-display text-lg font-bold text-slate-900"
+              className="font-display text-lg font-bold text-slate-900 dark:text-slate-100"
             >
               Add AI Website URL
             </h2>
-            <p className="text-xs text-slate-500">
+            <p className="text-xs text-slate-500 dark:text-slate-400">
               Connect a single AI website or upload a list of URLs (.txt, .csv, .json).
             </p>
           </div>
@@ -269,13 +269,13 @@ export function AddChannelModal({
             type="button"
             onClick={onClose}
             aria-label="Close modal"
-            className="inline-flex h-8 w-8 items-center justify-center rounded-lg text-slate-500 hover:bg-slate-100 hover:text-slate-900"
+            className="inline-flex h-8 w-8 items-center justify-center rounded-lg text-slate-500 hover:bg-slate-100 hover:text-slate-900 dark:text-slate-400 dark:hover:bg-slate-800 dark:hover:text-white"
           >
             <X className="h-4 w-4" aria-hidden="true" />
           </button>
         </header>
 
-        <div className="border-b border-slate-200 px-5">
+        <div className="border-b border-slate-200 px-5 dark:border-slate-800">
           <div className="flex gap-6 text-sm font-medium">
             <button
               type="button"
@@ -285,8 +285,8 @@ export function AddChannelModal({
               }}
               className={`border-b-2 py-2.5 transition-colors whitespace-nowrap ${
                 tab === 'single'
-                  ? 'border-blue-600 text-slate-900 font-semibold'
-                  : 'border-transparent text-slate-500 hover:text-slate-800'
+                  ? 'border-blue-600 text-slate-900 font-semibold dark:border-blue-400 dark:text-white'
+                  : 'border-transparent text-slate-500 hover:text-slate-800 dark:text-slate-400 dark:hover:text-slate-200'
               }`}
             >
               Single URL
@@ -299,8 +299,8 @@ export function AddChannelModal({
               }}
               className={`border-b-2 py-2.5 transition-colors whitespace-nowrap ${
                 tab === 'upload'
-                  ? 'border-blue-600 text-slate-900 font-semibold'
-                  : 'border-transparent text-slate-500 hover:text-slate-800'
+                  ? 'border-blue-600 text-slate-900 font-semibold dark:border-blue-400 dark:text-white'
+                  : 'border-transparent text-slate-500 hover:text-slate-800 dark:text-slate-400 dark:hover:text-slate-200'
               }`}
             >
               Upload URLs File / Bulk Paste
@@ -312,7 +312,7 @@ export function AddChannelModal({
           {error && (
             <div
               role="alert"
-              className="mb-4 rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs font-medium text-red-700"
+              className="mb-4 rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs font-medium text-red-700 dark:border-red-900/60 dark:bg-red-950/40 dark:text-red-300"
             >
               {error}
             </div>
@@ -324,7 +324,7 @@ export function AddChannelModal({
                 <div>
                   <label
                     htmlFor="single-ai-url"
-                    className="block text-xs font-semibold text-slate-700"
+                    className="block text-xs font-semibold text-slate-700 dark:text-slate-300"
                   >
                     AI Website URL
                   </label>
@@ -339,13 +339,13 @@ export function AddChannelModal({
                         setError(null);
                       }}
                       placeholder="https://www.meta.ai or https://chatgpt.com"
-                      className="flex-1 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 font-mono text-xs text-slate-900 placeholder:text-slate-400 focus:border-blue-600 focus:bg-white focus:outline-none"
+                      className="flex-1 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 font-mono text-xs text-slate-900 placeholder:text-slate-400 focus:border-blue-600 focus:bg-white focus:outline-none dark:border-slate-700 dark:bg-[#111317] dark:text-slate-100 dark:placeholder:text-slate-500 dark:focus:border-blue-500"
                     />
                     <button
                       type="button"
                       onClick={handleTestUrl}
                       disabled={probing || !urlInput.trim()}
-                      className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-50 whitespace-nowrap"
+                      className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-50 dark:border-slate-700 dark:bg-[#111317] dark:text-slate-200 dark:hover:bg-slate-800 whitespace-nowrap"
                     >
                       {probing ? (
                         <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
@@ -358,7 +358,7 @@ export function AddChannelModal({
                 </div>
 
                 {detectedPreview && (
-                  <div className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-xs text-slate-700">
+                  <div className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-xs text-slate-700 dark:border-slate-800 dark:bg-[#111317] dark:text-slate-300">
                     Detected: <strong>{detectedPreview.name}</strong> ·{' '}
                     {modeOverride === 'embedded-frame'
                       ? 'Embedded Frame (iframe)'
@@ -370,8 +370,8 @@ export function AddChannelModal({
                   <div
                     className={`rounded-lg border px-3 py-2 text-xs ${
                       probeReport.iframeAllowed
-                        ? 'border-emerald-200 bg-emerald-50 text-emerald-800'
-                        : 'border-amber-200 bg-amber-50 text-amber-900'
+                        ? 'border-emerald-200 bg-emerald-50 text-emerald-800 dark:border-emerald-900/60 dark:bg-emerald-950/40 dark:text-emerald-300'
+                        : 'border-amber-200 bg-amber-50 text-amber-900 dark:border-amber-900/60 dark:bg-amber-950/40 dark:text-amber-300'
                     }`}
                   >
                     {probeReport.note}
@@ -382,7 +382,7 @@ export function AddChannelModal({
                   <div>
                     <label
                       htmlFor="single-ai-name"
-                      className="block text-xs font-semibold text-slate-700"
+                      className="block text-xs font-semibold text-slate-700 dark:text-slate-300"
                     >
                       Display Name (optional)
                     </label>
@@ -392,14 +392,14 @@ export function AddChannelModal({
                       value={nameInput}
                       onChange={(e) => setNameInput(e.target.value)}
                       placeholder={detectedPreview?.name || 'e.g. Meta AI'}
-                      className="mt-1.5 w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-xs text-slate-900 focus:border-blue-600 focus:bg-white focus:outline-none"
+                      className="mt-1.5 w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-xs text-slate-900 focus:border-blue-600 focus:bg-white focus:outline-none dark:border-slate-700 dark:bg-[#111317] dark:text-slate-100 dark:focus:border-blue-500"
                     />
                   </div>
 
                   <div>
                     <label
                       htmlFor="single-ai-mode"
-                      className="block text-xs font-semibold text-slate-700"
+                      className="block text-xs font-semibold text-slate-700 dark:text-slate-300"
                     >
                       Connection Mode
                     </label>
@@ -407,7 +407,7 @@ export function AddChannelModal({
                       id="single-ai-mode"
                       value={modeOverride}
                       onChange={(e) => setModeOverride(e.target.value as ChannelMode)}
-                      className="mt-1.5 w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-xs text-slate-900 focus:border-blue-600 focus:bg-white focus:outline-none"
+                      className="mt-1.5 w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-xs text-slate-900 focus:border-blue-600 focus:bg-white focus:outline-none dark:border-slate-700 dark:bg-[#111317] dark:text-slate-100 dark:focus:border-blue-500"
                     >
                       <option value="browser-bridge">Browser Tab (Recommended)</option>
                       <option value="embedded-frame">Embedded Frame (iframe)</option>
@@ -419,7 +419,7 @@ export function AddChannelModal({
                   <button
                     type="button"
                     onClick={onClose}
-                    className="rounded-lg border border-slate-200 bg-white px-4 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50"
+                    className="rounded-lg border border-slate-200 bg-white px-4 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-[#111317] dark:text-slate-300 dark:hover:bg-slate-800"
                   >
                     Cancel
                   </button>
@@ -433,8 +433,8 @@ export function AddChannelModal({
                 </div>
               </form>
 
-              <div className="border-t border-slate-200 pt-4">
-                <p className="text-xs font-semibold text-slate-700">
+              <div className="border-t border-slate-200 pt-4 dark:border-slate-800">
+                <p className="text-xs font-semibold text-slate-700 dark:text-slate-300">
                   Quick-Add Popular AI URLs
                 </p>
                 <div className="mt-2.5 grid grid-cols-2 gap-2 sm:grid-cols-3">
@@ -450,8 +450,8 @@ export function AddChannelModal({
                         onClick={() => handleQuickAdd(preset)}
                         className={`flex items-center justify-between rounded-lg border px-2.5 py-2 text-left text-xs transition-colors ${
                           alreadyAdded
-                            ? 'border-slate-200 bg-slate-50 text-slate-400 cursor-default'
-                            : 'border-slate-200 bg-white text-slate-800 hover:border-blue-300 hover:bg-blue-50/40'
+                            ? 'border-slate-200 bg-slate-50 text-slate-400 cursor-default dark:border-slate-800 dark:bg-[#111317] dark:text-slate-500'
+                            : 'border-slate-200 bg-white text-slate-800 hover:border-blue-300 hover:bg-blue-50/40 dark:border-slate-700 dark:bg-[#111317] dark:text-slate-200 dark:hover:border-blue-600 dark:hover:bg-blue-950/30'
                         }`}
                       >
                         <span className="truncate font-medium">{preset.name}</span>
@@ -468,12 +468,12 @@ export function AddChannelModal({
             </div>
           ) : (
             <form onSubmit={handleImportBulk} className="space-y-4">
-              <div className="rounded-lg border border-dashed border-slate-300 bg-slate-50 p-4 text-center">
+              <div className="rounded-lg border border-dashed border-slate-300 bg-slate-50 p-4 text-center dark:border-slate-700 dark:bg-[#111317]">
                 <label
                   htmlFor="bulk-url-file"
-                  className="inline-flex cursor-pointer items-center gap-2 rounded-lg border border-slate-200 bg-white px-4 py-2 text-xs font-semibold text-slate-800 hover:bg-slate-50"
+                  className="inline-flex cursor-pointer items-center gap-2 rounded-lg border border-slate-200 bg-white px-4 py-2 text-xs font-semibold text-slate-800 hover:bg-slate-50 dark:border-slate-700 dark:bg-[#1a1d24] dark:text-slate-100 dark:hover:bg-slate-800"
                 >
-                  <FileUp className="h-4 w-4 text-blue-600" aria-hidden="true" />
+                  <FileUp className="h-4 w-4 text-blue-600 dark:text-blue-400" aria-hidden="true" />
                   <span>Choose .txt, .csv, or .json URL File</span>
                 </label>
                 <input
@@ -483,7 +483,7 @@ export function AddChannelModal({
                   onChange={handleFileUpload}
                   className="sr-only"
                 />
-                <p className="mt-2 text-xs text-slate-500">
+                <p className="mt-2 text-xs text-slate-500 dark:text-slate-400">
                   Or paste URLs directly below (one per line, CSV Name,URL, or JSON array).
                 </p>
               </div>
@@ -491,7 +491,7 @@ export function AddChannelModal({
               <div>
                 <label
                   htmlFor="bulk-url-textarea"
-                  className="block text-xs font-semibold text-slate-700"
+                  className="block text-xs font-semibold text-slate-700 dark:text-slate-300"
                 >
                   URLs to Import
                 </label>
@@ -505,19 +505,19 @@ export function AddChannelModal({
                     setBulkFeedback(null);
                   }}
                   placeholder={`https://www.meta.ai\nhttps://chatgpt.com\nhttps://claude.ai\nPerplexity,https://www.perplexity.ai`}
-                  className="mt-1.5 w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 font-mono text-xs text-slate-900 placeholder:text-slate-400 focus:border-blue-600 focus:bg-white focus:outline-none"
+                  className="mt-1.5 w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 font-mono text-xs text-slate-900 placeholder:text-slate-400 focus:border-blue-600 focus:bg-white focus:outline-none dark:border-slate-700 dark:bg-[#111317] dark:text-slate-100 dark:placeholder:text-slate-500 dark:focus:border-blue-500"
                 />
               </div>
 
               {bulkFeedback && (
-                <p className="text-xs font-medium text-amber-800">{bulkFeedback}</p>
+                <p className="text-xs font-medium text-amber-800 dark:text-amber-300">{bulkFeedback}</p>
               )}
 
               <div className="flex justify-end gap-2">
                 <button
                   type="button"
                   onClick={onClose}
-                  className="rounded-lg border border-slate-200 bg-white px-4 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50"
+                  className="rounded-lg border border-slate-200 bg-white px-4 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-[#111317] dark:text-slate-300 dark:hover:bg-slate-800"
                 >
                   Cancel
                 </button>

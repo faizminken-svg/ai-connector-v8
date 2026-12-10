@@ -102,9 +102,14 @@ async function findOrCreateTabForUrl(targetUrl, onStatus) {
  * see genuine events. Prevents duplicate 3-4x typing, captures a consistent turn
  * identity snapshot before submitting, and verifies submission cleanly.
  */
-async function submitPromptInTabScript(promptText, provider) {
+async function submitPromptInTabScript(promptText, provider, attachments = []) {
   function normalizeCompare(str) {
-    return (str || '').replace(/\r\n/g, '\n').replace(/[ \t]+/g, ' ').trim();
+    return (str || '')
+      .replace(/[\u200B-\u200D\uFEFF]/g, '')
+      .replace(/\u00A0/g, ' ')
+      .replace(/\r\n/g, '\n')
+      .replace(/[ \t]+/g, ' ')
+      .trim();
   }
 
   function isNonMessageContainer(el) {
@@ -167,9 +172,8 @@ async function submitPromptInTabScript(promptText, provider) {
     switch (prov) {
       case 'chatgpt':
         return [
-          '[data-message-author-role="assistant"] .markdown',
           '[data-message-author-role="assistant"]',
-          '[data-turn="assistant"] .markdown',
+          '[data-message-author-role="assistant"] .markdown',
           '[data-turn="assistant"]',
           'article[data-testid^="conversation-turn"]',
           'section[data-testid^="conversation-turn"]',
@@ -192,14 +196,17 @@ async function submitPromptInTabScript(promptText, provider) {
         ];
       case 'gemini':
         return [
+          'model-response',
           'model-response message-content',
           'model-response .markdown',
-          'model-response',
         ];
       case 'perplexity':
         return ['.prose'];
       case 'deepseek':
-        return ['.ds-markdown'];
+        return [
+          '.ds-message',
+          '.ds-markdown',
+        ];
       case 'grok':
         return [
           '.response-content-markdown',
@@ -216,7 +223,7 @@ async function submitPromptInTabScript(promptText, provider) {
     }
   }
 
-  function filterResponseNodes(sel, rawNodes) {
+  function filterResponseNodes(sel, rawNodes, cleanPromptNorm = '') {
     return Array.from(rawNodes).filter((node) => {
       if (isNonMessageContainer(node)) return false;
       if (
@@ -225,7 +232,11 @@ async function submitPromptInTabScript(promptText, provider) {
       ) {
         return false;
       }
-      if (node.closest('[data-message-author-role="user"], user-query, [data-turn="user"]')) {
+      if (
+        node.closest(
+          '[data-message-author-role="user"], user-query, [data-turn="user"], .ds-think-content, .model-thoughts, [data-testid*="thought" i], [data-testid*="thinking" i], [data-testid*="reasoning" i]',
+        )
+      ) {
         return false;
       }
       if (
@@ -236,52 +247,127 @@ async function submitPromptInTabScript(promptText, provider) {
       ) {
         return false;
       }
+      const rawTxt = normalizeCompare(node.innerText || node.textContent || '');
+      if (
+        cleanPromptNorm &&
+        !node.querySelector('pre, img, video, audio, canvas, a[download], generated-image') &&
+        (rawTxt === cleanPromptNorm ||
+          (sel === '.ds-message' &&
+            cleanPromptNorm.length >= 4 &&
+            rawTxt.startsWith(cleanPromptNorm) &&
+            rawTxt.length <= cleanPromptNorm.length + 40))
+      ) {
+        return false;
+      }
       return true;
     });
   }
 
-  function expandMetaTurnContainer(node, sel, cleanPrompt) {
-    if (sel !== 'main div[dir="auto"]') return node;
+  function expandTurnContainer(node, prov, cleanPromptNorm) {
+    if (!node) return node;
+    if (prov === 'gemini') {
+      return node.closest('model-response') || node;
+    }
+    if (prov === 'chatgpt') {
+      const turnArt = node.closest('article[data-testid^="conversation-turn"], section[data-testid^="conversation-turn"]');
+      if (turnArt && !turnArt.querySelector('[data-message-author-role="user"]')) {
+        return turnArt;
+      }
+      return node.closest('[data-message-author-role="assistant"]') || node;
+    }
+    if (prov === 'deepseek') {
+      const dsMsg = node.closest('.ds-message');
+      if (dsMsg) {
+        const msgNorm = normalizeCompare(dsMsg.innerText || dsMsg.textContent || '');
+        if (!cleanPromptNorm || msgNorm !== cleanPromptNorm) {
+          return dsMsg;
+        }
+      }
+      return node;
+    }
+    if (prov !== 'meta') return node;
     let cur = node;
-    for (let depth = 0; depth < 3; depth += 1) {
+    let best = node;
+    for (let depth = 0; depth < 7; depth += 1) {
       const parent = cur.parentElement;
       if (!parent || parent.tagName === 'MAIN' || parent.tagName === 'BODY') break;
-      if (parent.querySelector('form, textarea, [contenteditable="true"], [data-message-author-role="user"]')) {
+      if (
+        parent.querySelector(
+          'form, textarea, [contenteditable="true"], [data-message-author-role="user"], nav, header, footer',
+        )
+      ) {
         break;
       }
-      const directChildMatchesPrompt = Array.from(parent.children).some(
-        (child) => (child.innerText || child.textContent || '').trim() === cleanPrompt,
-      );
-      if (directChildMatchesPrompt) break;
-      const hasRichChild = Boolean(parent.querySelector('pre, img, video, audio, code-block, .cm-editor'));
-      if (hasRichChild) {
-        cur = parent;
+      const hasSeparatePromptBranch = Array.from(parent.children).some((child) => {
+        if (child.contains(cur)) return false;
+        const cTxt = normalizeCompare(child.innerText || child.textContent || '');
+        if (!cTxt || !cleanPromptNorm) return false;
+        return (
+          cTxt === cleanPromptNorm ||
+          (cleanPromptNorm.length >= 10 && cTxt.includes(cleanPromptNorm))
+        );
+      });
+      if (hasSeparatePromptBranch) break;
+
+      const curCopyCount = cur.querySelectorAll(
+        'button[aria-label*="Copy" i], button[aria-label*="Like" i], button[aria-label*="Thumb" i]',
+      ).length;
+      const parentCopyCount = parent.querySelectorAll(
+        'button[aria-label*="Copy" i], button[aria-label*="Like" i], button[aria-label*="Thumb" i]',
+      ).length;
+      if (curCopyCount >= 1 && parentCopyCount > curCopyCount + 1) {
         break;
+      }
+
+      const hasRichMedia = Array.from(
+        parent.querySelectorAll('pre, img, video, audio, code-block, .cm-editor'),
+      ).some((el) => {
+        if (el.tagName !== 'IMG') return true;
+        const r = el.getBoundingClientRect();
+        return r.width >= 80 && r.height >= 80;
+      });
+      if (hasRichMedia) {
+        best = parent;
       }
       cur = parent;
     }
-    return cur;
+    return best;
   }
 
   function computeNodeSignature(node, cleanPrompt) {
     if (!node) return '';
-    const txt = (node.innerText || node.textContent || '').trim();
-    if (txt === cleanPrompt && !node.querySelector('pre, img, video, audio, canvas, a[download]')) {
+    const txt = normalizeCompare(node.innerText || node.textContent || '');
+    const normPrompt = normalizeCompare(cleanPrompt);
+    if (
+      normPrompt &&
+      txt === normPrompt &&
+      !node.querySelector('pre, img, video, audio, canvas, a[download]')
+    ) {
       return '';
     }
-    const mediaCount = node.querySelectorAll('pre, code-block, .cm-editor, img, video, audio, canvas, a[download]').length;
+    const mediaCount = node.querySelectorAll(
+      'pre, code-block, .cm-editor, img, video, audio, canvas, a[download]',
+    ).length;
     return `${txt.slice(0, 120)}::${txt.length}::${mediaCount}`;
   }
 
   function getTurnIdentitySnapshot(prov, sentPrompt) {
-    const cleanPrompt = sentPrompt.trim();
+    const cleanPromptNorm = normalizeCompare(sentPrompt);
     const selectors = getResponseSelectors(prov);
     let firstEmptyFallback = null;
     for (const sel of selectors) {
-      const nodes = filterResponseNodes(sel, document.querySelectorAll(sel));
+      const nodes = filterResponseNodes(
+        sel,
+        document.querySelectorAll(sel),
+        cleanPromptNorm,
+      );
       if (nodes.length === 0) continue;
-      const last = expandMetaTurnContainer(nodes[nodes.length - 1], sel, cleanPrompt);
-      const sig = computeNodeSignature(last, cleanPrompt);
+      const last = expandTurnContainer(
+        nodes[nodes.length - 1],
+        prov,
+        cleanPromptNorm,
+      );
+      const sig = computeNodeSignature(last, sentPrompt);
       const text = (last.innerText || last.textContent || '').trim();
       const snap = { count: nodes.length, sig, text };
       if (sig) {
@@ -351,9 +437,16 @@ async function submitPromptInTabScript(promptText, provider) {
     }
   }
 
+  function matchesTypedTarget(boxEl, targetNorm) {
+    const current = normalizeCompare(getBoxText(boxEl));
+    if (!targetNorm) return current.length === 0;
+    if (current === targetNorm) return true;
+    return targetNorm.length >= 6 && current.includes(targetNorm);
+  }
+
   async function setInputValue(el, text) {
     const targetNorm = normalizeCompare(text);
-    if (normalizeCompare(getBoxText(el)) === targetNorm) {
+    if (matchesTypedTarget(el, targetNorm)) {
       return { typed: true, needsFocus: false };
     }
 
@@ -369,17 +462,17 @@ async function submitPromptInTabScript(promptText, provider) {
       }
       el.dispatchEvent(new Event('input', { bubbles: true }));
       el.dispatchEvent(new Event('change', { bubbles: true }));
-      await new Promise((r) => setTimeout(r, 60));
+      await new Promise((r) => setTimeout(r, 90));
       return {
-        typed: normalizeCompare(getBoxText(el)) === targetNorm,
+        typed: matchesTypedTarget(el, targetNorm),
         needsFocus: false,
       };
     }
 
-    // Strategy 1: Paste event (works cleanly with ProseMirror/Lexical/React)
+    // Strategy 1: Paste event (works cleanly with ProseMirror/Lexical/React/Quill)
     if (normalizeCompare(getBoxText(el)).length > 0) {
       clearContentEditable(el);
-      await new Promise((r) => setTimeout(r, 30));
+      await new Promise((r) => setTimeout(r, 50));
     }
 
     try {
@@ -402,15 +495,15 @@ async function submitPromptInTabScript(promptText, provider) {
       // ClipboardEvent blocked or failed
     }
 
-    await new Promise((r) => setTimeout(r, 110));
-    if (normalizeCompare(getBoxText(el)) === targetNorm) {
+    await new Promise((r) => setTimeout(r, 220));
+    if (matchesTypedTarget(el, targetNorm)) {
       return { typed: true, needsFocus: false };
     }
 
-    // Strategy 2: execCommand insertText (only if Strategy 1 did not populate text)
+    // Strategy 2: execCommand insertText (only if Strategy 1 left box empty or mismatched)
     if (normalizeCompare(getBoxText(el)).length > 0) {
       clearContentEditable(el);
-      await new Promise((r) => setTimeout(r, 30));
+      await new Promise((r) => setTimeout(r, 50));
     }
 
     try {
@@ -426,8 +519,8 @@ async function submitPromptInTabScript(promptText, provider) {
       // Fallback
     }
 
-    await new Promise((r) => setTimeout(r, 110));
-    if (normalizeCompare(getBoxText(el)) === targetNorm) {
+    await new Promise((r) => setTimeout(r, 220));
+    if (matchesTypedTarget(el, targetNorm)) {
       return { typed: true, needsFocus: false };
     }
 
@@ -457,12 +550,106 @@ async function submitPromptInTabScript(promptText, provider) {
       }),
     );
 
-    await new Promise((r) => setTimeout(r, 90));
-    const finalNorm = normalizeCompare(getBoxText(el));
+    await new Promise((r) => setTimeout(r, 120));
     return {
-      typed: finalNorm === targetNorm || finalNorm.includes(targetNorm),
+      typed: matchesTypedTarget(el, targetNorm),
       needsFocus: false,
     };
+  }
+
+  async function buildAttachmentDataTransfer(attList) {
+    const dt = new DataTransfer();
+    for (const att of attList) {
+      if (!att || !att.dataUrl) continue;
+      try {
+        const res = await fetch(att.dataUrl);
+        const blob = await res.blob();
+        const file = new File(
+          [blob],
+          att.name || 'attachment',
+          { type: att.mimeType || blob.type || 'application/octet-stream' },
+        );
+        dt.items.add(file);
+      } catch {
+        // Skip unreadable attachment
+      }
+    }
+    return dt;
+  }
+
+  function findBestFileInput(inputEl, attList) {
+    const scope =
+      inputEl.closest('form') ||
+      inputEl.parentElement?.parentElement?.parentElement ||
+      document;
+    const scopedInputs = Array.from(scope.querySelectorAll('input[type="file"]'));
+    const allInputs =
+      scopedInputs.length > 0
+        ? scopedInputs
+        : Array.from(document.querySelectorAll('input[type="file"]'));
+    if (allInputs.length === 0) return null;
+    const hasVideoOrFile = attList.some((a) => a.kind !== 'image');
+    const preferred = allInputs.find((inp) => {
+      const acc = (inp.getAttribute('accept') || '').toLowerCase();
+      if (!acc || acc === '*' || acc.includes('*/*')) return true;
+      if (!hasVideoOrFile && acc.includes('image')) return true;
+      return !acc.startsWith('image/');
+    });
+    return preferred || allInputs[0];
+  }
+
+  async function attachFilesToAiComposer(inputEl, attList) {
+    if (!Array.isArray(attList) || attList.length === 0) return false;
+    const dt = await buildAttachmentDataTransfer(attList);
+    if (!dt.files || dt.files.length === 0) return false;
+
+    const fileInput = findBestFileInput(inputEl, attList);
+    if (fileInput) {
+      try {
+        fileInput.files = dt.files;
+        fileInput.dispatchEvent(new Event('input', { bubbles: true }));
+        fileInput.dispatchEvent(new Event('change', { bubbles: true }));
+        await new Promise((r) => setTimeout(r, 750));
+        return true;
+      } catch {
+        // Fallback to paste/drop below
+      }
+    }
+
+    // Fallback for editors without <input type="file"> (ProseMirror/Lexical/Quill)
+    inputEl.focus();
+    let handled = false;
+    try {
+      const pasteEvent = new ClipboardEvent('paste', {
+        bubbles: true,
+        cancelable: true,
+        clipboardData: dt,
+      });
+      inputEl.dispatchEvent(pasteEvent);
+      handled = true;
+    } catch {
+      // Ignore paste restriction
+    }
+
+    if (!handled) {
+      try {
+        const dropTarget = inputEl.closest('form') || inputEl;
+        for (const evtType of ['dragenter', 'dragover', 'drop']) {
+          dropTarget.dispatchEvent(
+            new DragEvent(evtType, {
+              bubbles: true,
+              cancelable: true,
+              dataTransfer: dt,
+            }),
+          );
+        }
+      } catch {
+        // Ignore DragEvent error
+      }
+    }
+
+    await new Promise((r) => setTimeout(r, 700));
+    return true;
   }
 
   const inputSelectors = [
@@ -505,18 +692,26 @@ async function submitPromptInTabScript(promptText, provider) {
   const before = getTurnIdentitySnapshot(provider, promptText);
   const beforeArtifactProbes = collectExistingArtifactProbes();
 
-  const typeResult = await setInputValue(inputEl, promptText);
-  if (!typeResult.typed) {
-    return {
-      ok: false,
-      needsFocus: typeResult.needsFocus || !document.hasFocus(),
-      error: 'Could not type into prompt box while tab was in background.',
-    };
+  const hasAttachments = Array.isArray(attachments) && attachments.length > 0;
+  if (hasAttachments) {
+    await attachFilesToAiComposer(inputEl, attachments);
+  }
+
+  if (promptText && promptText.trim()) {
+    const typeResult = await setInputValue(inputEl, promptText);
+    if (!typeResult.typed) {
+      return {
+        ok: false,
+        needsFocus: typeResult.needsFocus || !document.hasFocus(),
+        error: 'Could not type into prompt box while tab was in background.',
+      };
+    }
   }
 
   const sendSelectors = [
     'button#composer-submit-button:not([disabled]):not([aria-disabled="true"])',
     'button[data-testid="send-button"]:not([disabled]):not([aria-disabled="true"])',
+    '[data-testid="send-button"]:not([disabled]):not([aria-disabled="true"])',
     'button.send-button:not([disabled]):not([aria-disabled="true"])',
     'button[aria-label*="Send" i]:not([disabled]):not([aria-disabled="true"])',
     '[role="button"][aria-label*="Send" i]:not([disabled]):not([aria-disabled="true"])',
@@ -526,13 +721,61 @@ async function submitPromptInTabScript(promptText, provider) {
     'button[type="submit"]:not([disabled]):not([aria-disabled="true"])',
   ];
 
+  function isRealSendButton(btn) {
+    if (!btn) return false;
+    const label = `${btn.getAttribute('aria-label') || ''} ${btn.getAttribute('title') || ''} ${btn.getAttribute('data-testid') || ''} ${btn.textContent || ''}`.toLowerCase();
+    if (/voice|dictat|mic|record|speech|attach|upload|search|think|stop|cancel|plus|add/.test(label)) {
+      return false;
+    }
+    return true;
+  }
+
+  function findSendButton() {
+    const formScope =
+      inputEl.closest('form') ||
+      inputEl.closest('[class*="composer" i], [class*="input" i]') ||
+      inputEl.parentElement?.parentElement;
+    if (formScope) {
+      for (const sel of sendSelectors) {
+        const nodes = formScope.querySelectorAll(sel);
+        for (const el of nodes) {
+          const rect = el.getBoundingClientRect();
+          const st = window.getComputedStyle(el);
+          if (rect.width > 0 && rect.height > 0 && st.display !== 'none' && st.visibility !== 'hidden' && isRealSendButton(el)) {
+            return el;
+          }
+        }
+      }
+      // DeepSeek / icon-only send button fallback inside composer container
+      const iconBtns = Array.from(formScope.querySelectorAll('.ds-icon-button, div[role="button"], button'));
+      for (let idx = iconBtns.length - 1; idx >= 0; idx -= 1) {
+        const el = iconBtns[idx];
+        const disabled =
+          el.hasAttribute('disabled') ||
+          el.getAttribute('aria-disabled') === 'true' ||
+          el.classList.contains('ds-icon-button--disabled');
+        if (disabled) continue;
+        const rect = el.getBoundingClientRect();
+        const st = window.getComputedStyle(el);
+        if (rect.width <= 0 || rect.height <= 0 || st.display === 'none' || st.visibility === 'hidden') continue;
+        if (!isRealSendButton(el)) continue;
+        const hasSvgArrow = Boolean(el.querySelector('svg path, svg polygon'));
+        if (hasSvgArrow && (el.classList.contains('ds-icon-button') || provider === 'deepseek')) {
+          return el;
+        }
+      }
+    }
+    const globalBtn = findVisible(sendSelectors);
+    return isRealSendButton(globalBtn) ? globalBtn : null;
+  }
+
   let submitted = false;
-  for (const delay of [200, 300, 450]) {
+  const retryDelays = hasAttachments
+    ? [450, 550, 700, 850, 1000]
+    : [180, 280, 420];
+  for (const delay of retryDelays) {
     await new Promise((r) => setTimeout(r, delay));
-    const formScope = inputEl.closest('form');
-    const sendBtn =
-      (formScope && findVisible(sendSelectors, formScope)) ||
-      findVisible(sendSelectors);
+    const sendBtn = findSendButton();
     if (sendBtn) {
       sendBtn.click();
       submitted = true;
@@ -555,7 +798,7 @@ async function submitPromptInTabScript(promptText, provider) {
     inputEl.dispatchEvent(new KeyboardEvent('keyup', enterInit));
   }
 
-  await new Promise((r) => setTimeout(r, 650));
+  await new Promise((r) => setTimeout(r, 700));
   const targetNorm = normalizeCompare(promptText);
   const remainingNorm = normalizeCompare(getBoxText(inputEl));
   const after = getTurnIdentitySnapshot(provider, promptText);
@@ -563,16 +806,19 @@ async function submitPromptInTabScript(promptText, provider) {
     findVisible([
       'button[data-testid="stop-button"]',
       'button[aria-label*="Stop" i]',
+      '[role="button"][aria-label*="Stop" i]',
       '.result-streaming',
       '[data-is-streaming="true"]',
     ]),
   );
 
+  const textStillInBox = Boolean(targetNorm && remainingNorm.includes(targetNorm));
   if (
-    remainingNorm.includes(targetNorm) &&
+    (textStillInBox || !targetNorm) &&
     !stopVisible &&
     after.count <= before.count &&
-    after.sig === before.sig
+    after.sig === before.sig &&
+    !submitted
   ) {
     return {
       ok: false,
@@ -646,17 +892,61 @@ async function pollResponseInTabScript(promptText, provider, beforeArtifactProbe
     const cls = `${codeEl?.className || ''} ${preEl?.className || ''}`;
     const langMatch = /language-([a-z0-9_-]+)/i.exec(cls);
     if (langMatch) return langMatch[1].toLowerCase();
-    const txt = (rawCode || codeEl?.textContent || preEl?.textContent || '').trim().toLowerCase();
-    if (txt.includes('<!doctype html') || txt.includes('<html') || (txt.includes('<body') && txt.includes('</body>'))) {
+    const bannerEl = preEl
+      ?.closest('.md-code-block, code-block, [class*="code-block" i]')
+      ?.querySelector('.md-code-block-infostring, [class*="infostring" i], [class*="code-lang" i], [class*="language" i]');
+    const bannerLang = (bannerEl?.textContent || '').trim().toLowerCase().split(/\s+/)[0];
+    if (bannerLang && /^[a-z0-9_-]{1,16}$/.test(bannerLang)) {
+      return bannerLang;
+    }
+    const txt = (rawCode || codeEl?.textContent || preEl?.textContent || '').trim();
+    const lower = txt.toLowerCase();
+    if (lower.includes('<!doctype html') || lower.includes('<html') || (lower.includes('<body') && lower.includes('</body>'))) {
       return 'html';
     }
-    if (txt.startsWith('<svg') && txt.includes('</svg>')) {
+    if (lower.startsWith('<svg') && lower.includes('</svg>')) {
       return 'svg';
+    }
+    if (/(?:import\s+.*from\s+['"]react['"]|export\s+default\s+function)/.test(txt) && /<[A-Za-z][^>]*>/.test(txt)) {
+      return /:\s*(?:string|number|boolean|React\.)|interface\s+\w+/.test(txt) ? 'tsx' : 'jsx';
     }
     return '';
   }
 
+  function extractTextPreservingLines(node) {
+    if (!node) return '';
+    if (node.nodeType === 3) {
+      return node.nodeValue || '';
+    }
+    if (node.nodeType !== 1) return '';
+    const tag = node.tagName.toLowerCase();
+    if (tag === 'br') return '\n';
+    let inner = '';
+    for (const child of node.childNodes) {
+      inner += extractTextPreservingLines(child);
+    }
+    if (tag === 'div' || tag === 'p' || tag === 'li' || tag === 'tr') {
+      if (inner && !inner.endsWith('\n')) {
+        return `${inner}\n`;
+      }
+    }
+    return inner;
+  }
+
   function readCodeElementText(preOrEditor) {
+    // Prefer full CodeMirror 6 document state when running in MAIN world (captures off-screen virtualized lines)
+    try {
+      const cmContent = preOrEditor.classList?.contains('cm-content')
+        ? preOrEditor
+        : preOrEditor.querySelector('.cm-content');
+      const cmDoc = cmContent?.cmView?.view?.state?.doc?.toString?.();
+      if (typeof cmDoc === 'string' && cmDoc.trim().length > 0) {
+        return cmDoc.replace(/^\n+|\n+$/g, '');
+      }
+    } catch {
+      // Ignore isolated-world or missing cmView
+    }
+
     const cmLines = preOrEditor.querySelectorAll('.cm-line');
     if (cmLines.length > 0) {
       return Array.from(cmLines)
@@ -664,13 +954,28 @@ async function pollResponseInTabScript(promptText, provider, beforeArtifactProbe
         .join('\n')
         .replace(/^\n+|\n+$/g, '');
     }
-    const codeEl = preOrEditor.querySelector('code');
-    const source = codeEl || preOrEditor;
+
+    const codeEls = preOrEditor.querySelectorAll('code');
+    let source = preOrEditor;
+    if (codeEls.length === 1) {
+      const directTextLen = Array.from(preOrEditor.childNodes)
+        .filter((n) => n !== codeEls[0] && !codeEls[0].contains(n))
+        .map((n) => (n.textContent || '').trim())
+        .join('').length;
+      if (directTextLen === 0) {
+        source = codeEls[0];
+      }
+    }
+
     const clone = source.cloneNode(true);
-    for (const junk of clone.querySelectorAll('button, [role="button"], .sr-only')) {
+    for (const junk of clone.querySelectorAll(
+      'button, .sr-only, .visually-hidden, .line-numbers-rows, [class*="copy-button" i], [class*="code-toolbar" i], [class*="code-block-banner" i], [class*="code-header" i], [aria-label*="Copy" i], [aria-label*="Download" i]',
+    )) {
       junk.remove();
     }
-    return (clone.textContent || '').replace(/^\n+|\n+$/g, '');
+    const textWithLines = extractTextPreservingLines(clone);
+    const cleaned = (textWithLines || clone.textContent || '').replace(/^\n+|\n+$/g, '');
+    return cleaned;
   }
 
   function tableElementToMarkdown(tableEl) {
@@ -710,11 +1015,28 @@ async function pollResponseInTabScript(promptText, provider, beforeArtifactProbe
     return FILE_EXT_REGEX.test(href) || FILE_EXT_REGEX.test(label);
   }
 
+  function isCodeBlockBannerNode(el) {
+    if (!el || el.nodeType !== 1) return false;
+    const cls = typeof el.className === 'string' ? el.className : '';
+    if (/\b(md-code-block-banner|md-code-block-banner-wrap|code-block-decoration|code-header|code-block-header|ds-markdown-code-copy)\b/i.test(cls)) {
+      return true;
+    }
+    const next = el.nextElementSibling;
+    if (next && (next.tagName?.toLowerCase() === 'pre' || next.querySelector?.(':scope > pre'))) {
+      const txt = (el.textContent || '').replace(/\s+/g, ' ').trim().toLowerCase();
+      if (txt.length > 0 && txt.length <= 45 && /^[a-z0-9_+#.-]+(?:\s+(?:copy|download|run|preview|wrap|code))*$/i.test(txt)) {
+        return true;
+      }
+    }
+    return false;
+  }
+
   function isJunkUiNode(el) {
     if (!el || el.nodeType !== 1) return false;
     const tag = el.tagName.toLowerCase();
     if (tag === 'script' || tag === 'style' || tag === 'noscript') return true;
     if (tag === 'bard-avatar' || tag === 'mat-icon') return true;
+    if (isCodeBlockBannerNode(el)) return true;
     if (
       el.matches(
         '.sr-only, .cdk-visually-hidden, .visually-hidden, .response-container-header, .model-thoughts, .ds-think-content, [data-testid*="thought" i], [data-testid*="thinking" i], [data-testid*="reasoning" i], [aria-label*="Thought" i], [aria-label*="Thinking" i], [data-message-author-role="user"], user-query',
@@ -733,7 +1055,9 @@ async function pollResponseInTabScript(promptText, provider, beforeArtifactProbe
       return true;
     }
     if (tag === 'button' || el.getAttribute('role') === 'button') {
-      return true;
+      if (!el.closest('pre, code-block') && !el.querySelector('pre, code-block, table')) {
+        return true;
+      }
     }
     return false;
   }
@@ -755,7 +1079,9 @@ async function pollResponseInTabScript(promptText, provider, beforeArtifactProbe
       const rawCode = readCodeElementText(el);
       if (!rawCode) return '';
       const lang = inferCodeLanguage(el.querySelector('code'), el, rawCode);
-      return `\n\n\`\`\`${lang}\n${rawCode}\n\`\`\`\n\n`;
+      const maxRun = (rawCode.match(/`{3,}/g) || []).reduce((m, s) => Math.max(m, s.length), 2);
+      const fence = '`'.repeat(Math.max(3, maxRun + 1));
+      return `\n\n${fence}${lang}\n${rawCode}\n${fence}\n\n`;
     }
 
     if (tag === 'table') {
@@ -870,11 +1196,38 @@ async function pollResponseInTabScript(promptText, provider, beforeArtifactProbe
     return out;
   }
 
+  function cleanProseSpacingOutsideFences(rawMarkdown) {
+    const lines = rawMarkdown.split('\n');
+    const out = [];
+    let inFence = false;
+    let fenceCloseRegex = null;
+    for (const line of lines) {
+      const trimmed = line.trim();
+      if (!inFence) {
+        const m = /^(`{3,})/.exec(trimmed);
+        if (m) {
+          inFence = true;
+          fenceCloseRegex = new RegExp(`^\`{${m[1].length},}\\s*$`);
+          out.push(trimmed);
+          continue;
+        }
+        out.push(line.replace(/^[ \t]+|[ \t]+$/g, ''));
+      } else {
+        out.push(line);
+        if (fenceCloseRegex && fenceCloseRegex.test(trimmed)) {
+          inFence = false;
+          fenceCloseRegex = null;
+        }
+      }
+    }
+    return out.join('\n').replace(/\n{3,}/g, '\n\n').trim();
+  }
+
   function extractFallbackVisibleText(rootEl) {
     try {
       const clone = rootEl.cloneNode(true);
       for (const junk of clone.querySelectorAll(
-        'script, style, noscript, button, [role="button"], nav, header, footer, bard-avatar, mat-icon, .sr-only, .cdk-visually-hidden, .visually-hidden, .response-container-header, .model-thoughts, .ds-think-content, [data-testid*="thought" i], [data-testid*="thinking" i], [data-testid*="reasoning" i], [data-message-author-role="user"], user-query',
+        'script, style, noscript, button, nav, header, footer, bard-avatar, mat-icon, .sr-only, .cdk-visually-hidden, .visually-hidden, .response-container-header, .model-thoughts, .ds-think-content, .md-code-block-banner, .md-code-block-banner-wrap, [data-testid*="thought" i], [data-testid*="thinking" i], [data-testid*="reasoning" i], [data-message-author-role="user"], user-query',
       )) {
         junk.remove();
       }
@@ -890,28 +1243,28 @@ async function pollResponseInTabScript(promptText, provider, beforeArtifactProbe
   function extractFormattedMessage(rootEl) {
     if (!rootEl) return '';
 
-    let text = serializeNodeToMarkdown(rootEl)
-      .replace(/[ \t]+\n/g, '\n')
-      .replace(/\n[ \t]+/g, '\n')
-      .replace(/\n{3,}/g, '\n\n')
-      .trim();
+    let text = cleanProseSpacingOutsideFences(serializeNodeToMarkdown(rootEl));
 
     if (!text) {
       text = extractFallbackVisibleText(rootEl);
     }
 
     // Capture code blocks inside open Shadow DOMs (e.g. Gemini <code-block>) missed by childNodes walk
+    const normalizedText = text.replace(/\s+/g, ' ');
     const deepBlocks = queryAllDeep(rootEl, 'pre, code-block, .cm-editor');
     for (const block of deepBlocks) {
-      if (block.closest('[data-message-author-role="user"], user-query')) continue;
+      if (block.closest('[data-message-author-role="user"], user-query, .ds-think-content, .model-thoughts')) continue;
+      if (block.parentElement?.closest('pre, code-block, .cm-editor')) continue;
       const rawCode = readCodeElementText(block);
       if (rawCode.length < 12) continue;
-      const probe = rawCode.slice(0, 64);
-      if (text.includes(probe)) continue;
+      const compactProbe = rawCode.replace(/\s+/g, ' ').trim().slice(0, 80);
+      if (compactProbe && normalizedText.includes(compactProbe)) continue;
       const lang = inferCodeLanguage(block.querySelector('code'), block, rawCode);
+      const maxRun = (rawCode.match(/`{3,}/g) || []).reduce((m, s) => Math.max(m, s.length), 2);
+      const fence = '`'.repeat(Math.max(3, maxRun + 1));
       text = text
-        ? `${text}\n\n\`\`\`${lang}\n${rawCode}\n\`\`\``
-        : `\`\`\`${lang}\n${rawCode}\n\`\`\``;
+        ? `${text}\n\n${fence}${lang}\n${rawCode}\n${fence}`
+        : `${fence}${lang}\n${rawCode}\n${fence}`;
     }
 
     return text;
@@ -1031,17 +1384,20 @@ async function pollResponseInTabScript(promptText, provider, beforeArtifactProbe
     return '';
   }
 
-  async function blobUrlToDataUrl(url, expectedPrefix = '', maxBytes = 2_500_000) {
+  async function blobUrlToDataUrl(url, expectedPrefix = '', maxBytes = 2_500_000, forcedMime = '') {
     try {
       const controller = new AbortController();
-      const timer = setTimeout(() => controller.abort(), 3000);
+      const timer = setTimeout(() => controller.abort(), 3500);
       const res = await fetch(url, { credentials: 'include', signal: controller.signal });
       clearTimeout(timer);
       if (!res.ok) return '';
-      const blob = await res.blob();
+      let blob = await res.blob();
       if (blob.size === 0 || blob.size > maxBytes) return '';
-      if (expectedPrefix && blob.type && !blob.type.startsWith(expectedPrefix)) {
+      if (expectedPrefix && blob.type && !blob.type.startsWith(expectedPrefix) && blob.type !== 'application/octet-stream') {
         return '';
+      }
+      if (forcedMime && (!blob.type || blob.type === 'application/octet-stream' || blob.type === 'text/html' || blob.type === 'image/svg+xml')) {
+        blob = new Blob([blob], { type: forcedMime });
       }
       return await new Promise((resolve) => {
         const reader = new FileReader();
@@ -1057,30 +1413,47 @@ async function pollResponseInTabScript(promptText, provider, beforeArtifactProbe
   async function blobUrlOrSameOriginImageToDataUrl(url) {
     try {
       const controller = new AbortController();
-      const timer = setTimeout(() => controller.abort(), 2500);
+      const timer = setTimeout(() => controller.abort(), 3500);
       const res = await fetch(url, { credentials: 'include', signal: controller.signal });
       clearTimeout(timer);
       if (!res.ok) return '';
       const blob = await res.blob();
-      if (!blob.type.startsWith('image/') || blob.size > 5_000_000) return '';
+      if (blob.size === 0 || blob.size > 6_000_000) return '';
+      const isImageType =
+        !blob.type ||
+        blob.type.startsWith('image/') ||
+        blob.type === 'application/octet-stream';
+      if (!isImageType) return '';
       if (typeof createImageBitmap === 'function') {
-        const bmp = await createImageBitmap(blob);
-        for (const maxDim of [860, 600]) {
-          const scale = Math.min(1, maxDim / Math.max(bmp.width, bmp.height));
-          const canvas = document.createElement('canvas');
-          canvas.width = Math.max(1, Math.round(bmp.width * scale));
-          canvas.height = Math.max(1, Math.round(bmp.height * scale));
-          const ctx = canvas.getContext('2d');
-          if (ctx) {
-            ctx.drawImage(bmp, 0, 0, canvas.width, canvas.height);
-            const uri = compressCanvasToDataUrl(canvas);
-            if (uri) {
-              bmp.close?.();
-              return uri;
+        try {
+          const bmp = await createImageBitmap(blob);
+          for (const maxDim of [860, 600]) {
+            const scale = Math.min(1, maxDim / Math.max(bmp.width, bmp.height));
+            const canvas = document.createElement('canvas');
+            canvas.width = Math.max(1, Math.round(bmp.width * scale));
+            canvas.height = Math.max(1, Math.round(bmp.height * scale));
+            const ctx = canvas.getContext('2d');
+            if (ctx) {
+              ctx.drawImage(bmp, 0, 0, canvas.width, canvas.height);
+              const uri = compressCanvasToDataUrl(canvas);
+              if (uri) {
+                bmp.close?.();
+                return uri;
+              }
             }
           }
+          bmp.close?.();
+        } catch {
+          // Fall through to FileReader below if createImageBitmap fails (e.g. SVG)
         }
-        bmp.close?.();
+      }
+      if (blob.size <= 360_000 && blob.type.startsWith('image/')) {
+        return await new Promise((resolve) => {
+          const reader = new FileReader();
+          reader.onload = () => resolve(typeof reader.result === 'string' ? reader.result : '');
+          reader.onerror = () => resolve('');
+          reader.readAsDataURL(blob);
+        });
       }
     } catch {
       // Ignore fetch/decode failure
@@ -1088,42 +1461,82 @@ async function pollResponseInTabScript(promptText, provider, beforeArtifactProbe
     return '';
   }
 
-  const BRAND_OR_UI_IMAGE_REGEX =
-    /\b(avatar|profile|logo|icon|favicon|emoji|spinner|loader|loading|brand|badge|sticker|meta\s*ai|chatgpt|openai|claude|anthropic|gemini|bard|perplexity|deepseek|grok|assistant)\b/i;
+  const UI_CHROME_IMAGE_REGEX =
+    /\b(avatar|profile|logo|icon|favicon|emoji|spinner|loader|loading|brand|badge|sticker)\b/i;
+  const PROVIDER_NAME_REGEX =
+    /\b(meta\s*ai|chatgpt|openai|claude|anthropic|gemini|bard|perplexity|deepseek|grok|assistant)\b/i;
+  const GENERATED_HINT_REGEX =
+    /\b(generated|created|artwork|illustration|photo|image|imagine|render)\b/i;
 
-  function isContentImage(img) {
+  function isUiChromeImage(img) {
     if (
       img.closest(
-        'button, [role="button"], nav, header, footer, [data-message-author-role="user"], user-query, bard-avatar, .model-thoughts, [class*="avatar" i], [class*="logo" i], [class*="icon" i], [class*="spinner" i], [class*="loader" i], [data-testid*="avatar" i], [data-testid*="logo" i]',
+        'nav, header, footer, [data-message-author-role="user"], user-query, bard-avatar, .model-thoughts, .ds-think-content, [class*="avatar" i], [class*="logo" i], [class*="icon" i], [class*="spinner" i], [class*="loader" i], [data-testid*="avatar" i], [data-testid*="logo" i]',
       )
     ) {
-      return false;
-    }
-    const metaStr = [
-      img.className || '',
-      img.getAttribute('alt') || '',
-      img.getAttribute('aria-label') || '',
-      img.getAttribute('data-testid') || '',
-    ]
-      .join(' ')
-      .toLowerCase();
-    if (BRAND_OR_UI_IMAGE_REGEX.test(metaStr)) return false;
-
-    const src = (img.currentSrc || img.getAttribute('src') || '').toLowerCase();
-    if (!src) return false;
-    if (
-      /(\/logo|\/avatar|\/icon|\/spinner|\/loader|emoji|favicon|\.svg(?:$|\?))/i.test(src) &&
-      !src.startsWith('data:image/')
-    ) {
-      return false;
+      return true;
     }
 
     const rect = img.getBoundingClientRect();
     const nw = img.naturalWidth || 0;
     const nh = img.naturalHeight || 0;
-    if (!img.complete) return false;
-    if (rect.width < 96 || rect.height < 96) return false;
-    if (nw > 0 && nh > 0 && (nw < 110 || nh < 110)) return false;
+    const isLarge =
+      (rect.width >= 110 && rect.height >= 110) ||
+      (nw >= 140 && nh >= 140);
+
+    // Allow large generated images wrapped in <button> / [role="button"] lightbox controls (Gemini, ChatGPT, Meta AI)
+    if (img.closest('button, [role="button"]')) {
+      if (!isLarge) return true;
+    }
+
+    const classAndId = `${img.className || ''} ${img.getAttribute('data-testid') || ''}`.toLowerCase();
+    if (UI_CHROME_IMAGE_REGEX.test(classAndId) && !isLarge) return true;
+
+    const altAndLabel = `${img.getAttribute('alt') || ''} ${img.getAttribute('aria-label') || ''}`.toLowerCase();
+
+    if (UI_CHROME_IMAGE_REGEX.test(altAndLabel)) {
+      if (!(isLarge && GENERATED_HINT_REGEX.test(altAndLabel)) && !isLarge) {
+        return true;
+      }
+    }
+    if (PROVIDER_NAME_REGEX.test(altAndLabel) && !isLarge && !GENERATED_HINT_REGEX.test(altAndLabel)) {
+      return true;
+    }
+
+    const src = (img.currentSrc || img.getAttribute('src') || img.getAttribute('data-src') || '').toLowerCase();
+    if (!src) return true;
+    if (
+      /(\/logo|\/avatar|\/icon|\/spinner|\/loader|emoji|favicon|\.svg(?:$|\?))/i.test(src) &&
+      !src.startsWith('data:image/')
+    ) {
+      return true;
+    }
+
+    if (rect.width < 96 || rect.height < 96) {
+      if (nw >= 140 && nh >= 140 && /^(https?:\/\/|blob:|data:image\/)/i.test(src)) {
+        return false;
+      }
+      if (!img.complete && rect.width === 0 && rect.height === 0 && /^(https?:\/\/|blob:|data:image\/)/i.test(src)) {
+        return false;
+      }
+      return true;
+    }
+    return false;
+  }
+
+  function isContentImage(img) {
+    if (isUiChromeImage(img)) return false;
+    const rect = img.getBoundingClientRect();
+    const nw = img.naturalWidth || 0;
+    const nh = img.naturalHeight || 0;
+    if ((rect.width < 96 || rect.height < 96) && !(nw >= 140 && nh >= 140)) {
+      return false;
+    }
+    if (!img.complete) {
+      const rawSrc = (img.currentSrc || img.getAttribute('src') || img.getAttribute('data-src') || '').trim();
+      return Boolean(rect.width >= 110 && rect.height >= 110 && /^(https?:\/\/|blob:|data:image\/)/i.test(rawSrc));
+    }
+    if (nw > 0 && nh > 0 && (nw < 100 || nh < 100)) return false;
     return true;
   }
 
@@ -1136,26 +1549,85 @@ async function pollResponseInTabScript(promptText, provider, beforeArtifactProbe
     return cleaned || fallback;
   }
 
-  async function extractResponseMediaAndFiles(rootEl) {
-    if (!rootEl) return [];
+  async function extractResponseMediaAndFiles(rootEl, prov, cleanPromptNorm = '') {
+    if (!rootEl) return { lines: [], hasPendingMedia: false };
     const lines = [];
     const seenSrc = new Set();
 
-    // 1. Images
-    const imgCandidates = [...queryAllDeep(rootEl, 'img')];
-    if (rootEl.parentElement && rootEl.parentElement.tagName !== 'MAIN') {
-      for (const extra of queryAllDeep(
-        rootEl.parentElement,
-        'generated-image img, single-image img, [data-testid*="image" i] img',
-      )) {
-        if (!imgCandidates.includes(extra)) imgCandidates.push(extra);
+    const candidateScopes = [rootEl];
+    if (prov === 'gemini') {
+      const mr = rootEl.closest('model-response');
+      if (mr && !candidateScopes.includes(mr)) candidateScopes.push(mr);
+    }
+    if (prov === 'deepseek') {
+      const dm = rootEl.closest('.ds-message');
+      if (dm && !candidateScopes.includes(dm)) candidateScopes.push(dm);
+    }
+    if (prov === 'chatgpt') {
+      const turnArt = rootEl.closest('article[data-testid^="conversation-turn"], section[data-testid^="conversation-turn"]');
+      if (turnArt && !turnArt.querySelector('[data-message-author-role="user"]') && !candidateScopes.includes(turnArt)) {
+        candidateScopes.push(turnArt);
       }
+    }
+    if (rootEl.parentElement && rootEl.parentElement.tagName !== 'MAIN' && !candidateScopes.includes(rootEl.parentElement)) {
+      const p1 = rootEl.parentElement;
+      if (!p1.querySelector('form, textarea, [data-message-author-role="user"], user-query')) {
+        candidateScopes.push(p1);
+      }
+    }
+    if (
+      prov === 'meta' &&
+      rootEl.parentElement?.parentElement &&
+      rootEl.parentElement.parentElement.tagName !== 'MAIN'
+    ) {
+      const p2 = rootEl.parentElement.parentElement;
+      const hasPromptOrForm =
+        p2.querySelector('form, textarea, [contenteditable="true"], [data-message-author-role="user"]') ||
+        Array.from(p2.children).some((c) => {
+          if (c.contains(rootEl)) return false;
+          const txt = (c.innerText || c.textContent || '').replace(/\s+/g, ' ').trim();
+          return Boolean(cleanPromptNorm && txt === cleanPromptNorm);
+        });
+      if (!hasPromptOrForm) {
+        candidateScopes.push(p2);
+      }
+    }
+
+    // 1. Images
+    const imgCandidates = [];
+    for (const scope of candidateScopes) {
+      const sel =
+        scope === rootEl || prov === 'meta' || prov === 'gemini' || prov === 'chatgpt' || prov === 'claude'
+          ? 'img'
+          : 'generated-image img, single-image img, [data-testid*="image" i] img';
+      for (const img of queryAllDeep(scope, sel)) {
+        if (!imgCandidates.includes(img)) imgCandidates.push(img);
+      }
+    }
+
+    // Briefly wait up to 1200ms if a content image is actively downloading
+    let hasPendingMedia = false;
+    const loadingContentImgs = imgCandidates.filter((img) => !isUiChromeImage(img) && !img.complete);
+    if (loadingContentImgs.length > 0) {
+      await Promise.race([
+        Promise.all(
+          loadingContentImgs.map(
+            (img) =>
+              new Promise((resolve) => {
+                img.addEventListener('load', resolve, { once: true });
+                img.addEventListener('error', resolve, { once: true });
+              }),
+          ),
+        ),
+        new Promise((resolve) => setTimeout(resolve, 1200)),
+      ]);
+      hasPendingMedia = loadingContentImgs.some((img) => !img.complete);
     }
 
     for (const img of imgCandidates) {
       if (lines.length >= 6) break;
       if (!isContentImage(img)) continue;
-      const rawSrc = (img.currentSrc || img.getAttribute('src') || '').trim();
+      const rawSrc = (img.currentSrc || img.getAttribute('src') || img.getAttribute('data-src') || '').trim();
       if (!rawSrc || seenSrc.has(rawSrc)) continue;
       seenSrc.add(rawSrc);
 
@@ -1190,8 +1662,29 @@ async function pollResponseInTabScript(promptText, provider, beforeArtifactProbe
       }
 
       if (/^https?:\/\//i.test(rawSrc)) {
-        const inlineData = imgElementToDataUrl(img);
+        let inlineData = imgElementToDataUrl(img);
+        if (!inlineData) {
+          inlineData = await blobUrlOrSameOriginImageToDataUrl(rawSrc);
+        }
         lines.push(`![${cleanAlt}](${inlineData || rawSrc})`);
+      }
+    }
+
+    // Check large background-image containers if no <img> was found yet
+    if (lines.length === 0) {
+      for (const scope of candidateScopes) {
+        for (const el of queryAllDeep(scope, '[style*="background-image"]')) {
+          if (lines.length >= 4) break;
+          if (el.closest('nav, header, footer, [data-message-author-role="user"], user-query, bard-avatar')) continue;
+          const rect = el.getBoundingClientRect();
+          if (rect.width < 120 || rect.height < 120) continue;
+          const bg = el.style?.backgroundImage || window.getComputedStyle(el).backgroundImage || '';
+          const m = /url\(["']?(https?:\/\/[^"')]+|data:image\/[^"')]+)["']?\)/i.exec(bg);
+          if (m && m[1] && !seenSrc.has(m[1])) {
+            seenSrc.add(m[1]);
+            lines.push(`![AI Generated Image](${m[1]})`);
+          }
+        }
       }
     }
 
@@ -1200,13 +1693,13 @@ async function pollResponseInTabScript(promptText, provider, beforeArtifactProbe
       if (lines.length >= 6) break;
       if (
         cvs.closest(
-          'button, [role="button"], nav, header, footer, bard-avatar, .model-thoughts, [class*="avatar" i], [class*="logo" i], [class*="spinner" i], [class*="loader" i]',
+          'nav, header, footer, bard-avatar, .model-thoughts, [class*="avatar" i], [class*="logo" i], [class*="spinner" i], [class*="loader" i]',
         )
       ) {
         continue;
       }
       const cvsMeta = `${cvs.className || ''} ${cvs.getAttribute('aria-label') || ''} ${cvs.getAttribute('data-testid') || ''}`.toLowerCase();
-      if (BRAND_OR_UI_IMAGE_REGEX.test(cvsMeta)) continue;
+      if (UI_CHROME_IMAGE_REGEX.test(cvsMeta) || PROVIDER_NAME_REGEX.test(cvsMeta)) continue;
       const rect = cvs.getBoundingClientRect();
       if (rect.width < 110 || rect.height < 110 || cvs.width < 110 || cvs.height < 110) {
         continue;
@@ -1218,15 +1711,15 @@ async function pollResponseInTabScript(promptText, provider, beforeArtifactProbe
     }
 
     // 3. Videos (<video> and <video><source>)
-    const videoNodes = [...queryAllDeep(rootEl, 'video')];
-    if (rootEl.parentElement && rootEl.parentElement.tagName !== 'MAIN') {
-      for (const extra of queryAllDeep(rootEl.parentElement, 'video')) {
+    const videoNodes = [];
+    for (const scope of candidateScopes) {
+      for (const extra of queryAllDeep(scope, 'video')) {
         if (!videoNodes.includes(extra)) videoNodes.push(extra);
       }
     }
     for (const vid of videoNodes) {
       if (lines.length >= 8) break;
-      if (vid.closest('nav, button, [data-message-author-role="user"], user-query')) continue;
+      if (vid.closest('nav, [data-message-author-role="user"], user-query')) continue;
       const sourceEl = vid.querySelector('source[src]');
       const rawSrc = (vid.currentSrc || vid.getAttribute('src') || sourceEl?.getAttribute('src') || '').trim();
       if (!rawSrc || seenSrc.has(rawSrc)) continue;
@@ -1244,27 +1737,34 @@ async function pollResponseInTabScript(promptText, provider, beforeArtifactProbe
     }
 
     // 4. Audio (<audio> and <audio><source>)
-    for (const aud of queryAllDeep(rootEl, 'audio')) {
-      if (lines.length >= 10) break;
-      if (aud.closest('nav, [data-message-author-role="user"], user-query')) continue;
-      const sourceEl = aud.querySelector('source[src]');
-      const rawSrc = (aud.currentSrc || aud.getAttribute('src') || sourceEl?.getAttribute('src') || '').trim();
-      if (!rawSrc || seenSrc.has(rawSrc)) continue;
-      seenSrc.add(rawSrc);
+    for (const scope of candidateScopes) {
+      for (const aud of queryAllDeep(scope, 'audio')) {
+        if (lines.length >= 10) break;
+        if (aud.closest('nav, [data-message-author-role="user"], user-query')) continue;
+        const sourceEl = aud.querySelector('source[src]');
+        const rawSrc = (aud.currentSrc || aud.getAttribute('src') || sourceEl?.getAttribute('src') || '').trim();
+        if (!rawSrc || seenSrc.has(rawSrc)) continue;
+        seenSrc.add(rawSrc);
 
-      const label = cleanBracketLabel(aud.getAttribute('aria-label') || aud.getAttribute('title'), 'AI Audio Clip');
-      let resolvedUrl = rawSrc;
-      if (rawSrc.startsWith('blob:')) {
-        const dataUri = await blobUrlToDataUrl(rawSrc, 'audio/', 2_500_000);
-        if (dataUri) resolvedUrl = dataUri;
-      }
-      if (/^(https?:\/\/|data:audio\/)/i.test(resolvedUrl)) {
-        lines.push(`::audio[${label}](${resolvedUrl})`);
+        const label = cleanBracketLabel(aud.getAttribute('aria-label') || aud.getAttribute('title'), 'AI Audio Clip');
+        let resolvedUrl = rawSrc;
+        if (rawSrc.startsWith('blob:')) {
+          const dataUri = await blobUrlToDataUrl(rawSrc, 'audio/', 2_500_000);
+          if (dataUri) resolvedUrl = dataUri;
+        }
+        if (/^(https?:\/\/|data:audio\/)/i.test(resolvedUrl)) {
+          lines.push(`::audio[${label}](${resolvedUrl})`);
+        }
       }
     }
 
-    // 5. Downloadable files & attachments
-    const fileAnchors = [...queryAllDeep(rootEl, 'a[href]')];
+    // 5. Downloadable files & attachments across turn scopes
+    const fileAnchors = [];
+    for (const scope of candidateScopes) {
+      for (const anchor of queryAllDeep(scope, 'a[href]')) {
+        if (!fileAnchors.includes(anchor)) fileAnchors.push(anchor);
+      }
+    }
     for (const anchor of fileAnchors) {
       if (lines.length >= 12) break;
       if (anchor.closest('nav, [data-message-author-role="user"], user-query')) continue;
@@ -1289,7 +1789,13 @@ async function pollResponseInTabScript(promptText, provider, beforeArtifactProbe
 
       let resolvedHref = absHref;
       if (rawHref.startsWith('blob:') || absHref.startsWith(window.location.origin)) {
-        const dataUri = await blobUrlToDataUrl(absHref, '', 2_000_000);
+        const isHtmlOrSvgFile = /\.(html?|xhtml|svg)$/i.test(filename);
+        const dataUri = await blobUrlToDataUrl(
+          absHref,
+          '',
+          2_000_000,
+          isHtmlOrSvgFile ? 'application/octet-stream' : '',
+        );
         if (dataUri) resolvedHref = dataUri;
       }
 
@@ -1298,16 +1804,15 @@ async function pollResponseInTabScript(promptText, provider, beforeArtifactProbe
       }
     }
 
-    return lines;
+    return { lines, hasPendingMedia };
   }
 
   function getResponseSelectors(prov) {
     switch (prov) {
       case 'chatgpt':
         return [
-          '[data-message-author-role="assistant"] .markdown',
           '[data-message-author-role="assistant"]',
-          '[data-turn="assistant"] .markdown',
+          '[data-message-author-role="assistant"] .markdown',
           '[data-turn="assistant"]',
           'article[data-testid^="conversation-turn"]',
           'section[data-testid^="conversation-turn"]',
@@ -1330,14 +1835,17 @@ async function pollResponseInTabScript(promptText, provider, beforeArtifactProbe
         ];
       case 'gemini':
         return [
+          'model-response',
           'model-response message-content',
           'model-response .markdown',
-          'model-response',
         ];
       case 'perplexity':
         return ['.prose'];
       case 'deepseek':
-        return ['.ds-markdown'];
+        return [
+          '.ds-message',
+          '.ds-markdown',
+        ];
       case 'grok':
         return [
           '.response-content-markdown',
@@ -1354,7 +1862,16 @@ async function pollResponseInTabScript(promptText, provider, beforeArtifactProbe
     }
   }
 
-  function filterResponseNodes(sel, rawNodes) {
+  function normalizeCompare(str) {
+    return (str || '')
+      .replace(/[\u200B-\u200D\uFEFF]/g, '')
+      .replace(/\u00A0/g, ' ')
+      .replace(/\r\n/g, '\n')
+      .replace(/[ \t]+/g, ' ')
+      .trim();
+  }
+
+  function filterResponseNodes(sel, rawNodes, cleanPromptNorm = '') {
     return Array.from(rawNodes).filter((node) => {
       if (isNonMessageContainer(node)) return false;
       if (
@@ -1363,7 +1880,11 @@ async function pollResponseInTabScript(promptText, provider, beforeArtifactProbe
       ) {
         return false;
       }
-      if (node.closest('[data-message-author-role="user"], user-query, [data-turn="user"]')) {
+      if (
+        node.closest(
+          '[data-message-author-role="user"], user-query, [data-turn="user"], .ds-think-content, .model-thoughts, [data-testid*="thought" i], [data-testid*="thinking" i], [data-testid*="reasoning" i]',
+        )
+      ) {
         return false;
       }
       if (
@@ -1374,63 +1895,224 @@ async function pollResponseInTabScript(promptText, provider, beforeArtifactProbe
       ) {
         return false;
       }
+      const rawTxt = normalizeCompare(node.innerText || node.textContent || '');
+      if (
+        cleanPromptNorm &&
+        !node.querySelector('pre, img, video, audio, canvas, a[download], generated-image') &&
+        (rawTxt === cleanPromptNorm ||
+          (sel === '.ds-message' &&
+            cleanPromptNorm.length >= 4 &&
+            rawTxt.startsWith(cleanPromptNorm) &&
+            rawTxt.length <= cleanPromptNorm.length + 40))
+      ) {
+        return false;
+      }
       return true;
     });
   }
 
-  function expandMetaTurnContainer(node, sel, cleanPrompt) {
-    if (sel !== 'main div[dir="auto"]') return node;
+  function expandTurnContainer(node, prov, cleanPromptNorm) {
+    if (!node) return node;
+    if (prov === 'gemini') {
+      return node.closest('model-response') || node;
+    }
+    if (prov === 'chatgpt') {
+      const turnArt = node.closest('article[data-testid^="conversation-turn"], section[data-testid^="conversation-turn"]');
+      if (turnArt && !turnArt.querySelector('[data-message-author-role="user"]')) {
+        return turnArt;
+      }
+      return node.closest('[data-message-author-role="assistant"]') || node;
+    }
+    if (prov === 'deepseek') {
+      const dsMsg = node.closest('.ds-message');
+      if (dsMsg) {
+        const msgNorm = normalizeCompare(dsMsg.innerText || dsMsg.textContent || '');
+        if (!cleanPromptNorm || msgNorm !== cleanPromptNorm) {
+          return dsMsg;
+        }
+      }
+      return node;
+    }
+    if (prov !== 'meta') return node;
     let cur = node;
-    for (let depth = 0; depth < 3; depth += 1) {
+    let best = node;
+    for (let depth = 0; depth < 7; depth += 1) {
       const parent = cur.parentElement;
       if (!parent || parent.tagName === 'MAIN' || parent.tagName === 'BODY') break;
-      if (parent.querySelector('form, textarea, [contenteditable="true"], [data-message-author-role="user"]')) {
+      if (
+        parent.querySelector(
+          'form, textarea, [contenteditable="true"], [data-message-author-role="user"], nav, header, footer',
+        )
+      ) {
         break;
       }
-      const directChildMatchesPrompt = Array.from(parent.children).some(
-        (child) => (child.innerText || child.textContent || '').trim() === cleanPrompt,
-      );
-      if (directChildMatchesPrompt) break;
-      const hasRichChild = Boolean(parent.querySelector('pre, img, video, audio, code-block, .cm-editor'));
-      if (hasRichChild) {
-        cur = parent;
+      const hasSeparatePromptBranch = Array.from(parent.children).some((child) => {
+        if (child.contains(cur)) return false;
+        const cTxt = normalizeCompare(child.innerText || child.textContent || '');
+        if (!cTxt || !cleanPromptNorm) return false;
+        return (
+          cTxt === cleanPromptNorm ||
+          (cleanPromptNorm.length >= 10 && cTxt.includes(cleanPromptNorm))
+        );
+      });
+      if (hasSeparatePromptBranch) break;
+
+      const curCopyCount = cur.querySelectorAll(
+        'button[aria-label*="Copy" i], button[aria-label*="Like" i], button[aria-label*="Thumb" i]',
+      ).length;
+      const parentCopyCount = parent.querySelectorAll(
+        'button[aria-label*="Copy" i], button[aria-label*="Like" i], button[aria-label*="Thumb" i]',
+      ).length;
+      if (curCopyCount >= 1 && parentCopyCount > curCopyCount + 1) {
         break;
+      }
+
+      const hasRichMedia = Array.from(
+        parent.querySelectorAll('pre, img, video, audio, code-block, .cm-editor'),
+      ).some((el) => {
+        if (el.tagName !== 'IMG') return true;
+        const r = el.getBoundingClientRect();
+        return r.width >= 80 && r.height >= 80;
+      });
+      if (hasRichMedia) {
+        best = parent;
       }
       cur = parent;
     }
-    return cur;
+    return best;
   }
 
-  function computeNodeSignature(node, cleanPrompt) {
+  function computeNodeSignature(node, cleanPromptNorm) {
     if (!node) return '';
-    const txt = (node.innerText || node.textContent || '').trim();
-    if (txt === cleanPrompt && !node.querySelector('pre, img, video, audio, canvas, a[download]')) {
+    const txt = normalizeCompare(node.innerText || node.textContent || '');
+    if (
+      cleanPromptNorm &&
+      txt === cleanPromptNorm &&
+      !node.querySelector('pre, img, video, audio, canvas, a[download]')
+    ) {
       return '';
     }
-    const mediaCount = node.querySelectorAll('pre, code-block, .cm-editor, img, video, audio, canvas, a[download]').length;
+    const mediaCount = node.querySelectorAll(
+      'pre, code-block, .cm-editor, img, video, audio, canvas, a[download]',
+    ).length;
     return `${txt.slice(0, 120)}::${txt.length}::${mediaCount}`;
   }
 
-  const cleanPrompt = promptText.trim();
+  function isStopGeneratingButtonVisible() {
+    if (
+      document.querySelector('[data-is-streaming="true"], .result-streaming') ||
+      findVisible([
+        'button[data-testid="stop-button"]',
+        'button[aria-label="Stop generating" i]',
+        'button[aria-label="Stop response" i]',
+        'button[aria-label="Stop streaming" i]',
+      ])
+    ) {
+      return true;
+    }
+
+    const strictStopRegex =
+      /^(stop|cancel)(\s+(generating|streaming|responding|response|generation|request))?$/i;
+    for (const btn of document.querySelectorAll('button, [role="button"]')) {
+      if (btn.closest('nav, header, aside')) continue;
+      const rect = btn.getBoundingClientRect();
+      if (rect.width <= 0 || rect.height <= 0) continue;
+      const label = (
+        btn.getAttribute('aria-label') ||
+        btn.getAttribute('title') ||
+        btn.getAttribute('mattooltip') ||
+        btn.textContent ||
+        ''
+      )
+        .replace(/\s+/g, ' ')
+        .trim();
+      if (
+        label &&
+        strictStopRegex.test(label) &&
+        !/voice|audio|dictat|mic|record|desktop/i.test(label)
+      ) {
+        return true;
+      }
+      // Icon-only Stop button (square <rect> in composer area, or Gemini mat-icon stop)
+      if (!label || /stop/i.test(label)) {
+        const nearComposer = Boolean(
+          btn.closest('form') ||
+            rect.top > window.innerHeight * 0.55,
+        );
+        if (nearComposer) {
+          const mat = btn.querySelector('mat-icon');
+          const matName = (mat?.textContent || '').trim().toLowerCase();
+          if (matName === 'stop' || matName === 'stop_circle') return true;
+          const svgRect = btn.querySelector('svg rect');
+          if (svgRect && btn.closest('form, [class*="composer" i], [class*="input" i], .ds-icon-button')) {
+            const rBox = svgRect.getBoundingClientRect();
+            if (rBox.width >= 6 && rBox.height >= 6 && Math.abs(rBox.width - rBox.height) <= 3) {
+              return true;
+            }
+          }
+        }
+      }
+    }
+    return false;
+  }
+
+  function hasCompletedActionBar(node) {
+    if (!node) return false;
+    const scope =
+      node.closest('model-response, .ds-message, article[data-testid^="conversation-turn"], section[data-testid^="conversation-turn"]') ||
+      (node.parentElement && node.parentElement.tagName !== 'MAIN' ? node.parentElement : node);
+    const candidates = scope.querySelectorAll(
+      'button[data-testid="copy-turn-action-button"], button[aria-label*="Copy" i], button[aria-label*="Good response" i], button[aria-label*="Like" i], button[aria-label*="Thumbs up" i], button[aria-label*="Regenerate" i]',
+    );
+    for (const btn of candidates) {
+      // Ignore code block banner Copy buttons inside streaming responses
+      if (btn.closest('pre, code, code-block, .md-code-block, .md-code-block-banner, .cm-editor, .ds-think-content, .model-thoughts')) {
+        continue;
+      }
+      const rect = btn.getBoundingClientRect();
+      if (rect.width > 0 && rect.height > 0) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  const cleanPromptNorm = normalizeCompare(promptText);
   const selectors = getResponseSelectors(provider);
   let latest = { count: 0, sig: '', text: '' };
   let fallbackCandidate = null;
   let newestNode = null;
+  let hasPendingMedia = false;
 
   for (const sel of selectors) {
-    const nodes = filterResponseNodes(sel, document.querySelectorAll(sel));
+    const nodes = filterResponseNodes(
+      sel,
+      document.querySelectorAll(sel),
+      cleanPromptNorm,
+    );
     if (nodes.length === 0) continue;
 
     // Inspect newest turn node; only break immediately if it actually holds text/media
-    const candidateNode = expandMetaTurnContainer(nodes[nodes.length - 1], sel, cleanPrompt);
-    const sig = computeNodeSignature(candidateNode, cleanPrompt);
+    const candidateNode = expandTurnContainer(
+      nodes[nodes.length - 1],
+      provider,
+      cleanPromptNorm,
+    );
+    const sig = computeNodeSignature(candidateNode, cleanPromptNorm);
     let txt = extractFormattedMessage(candidateNode);
-    if (txt === cleanPrompt) {
+    if (cleanPromptNorm && normalizeCompare(txt) === cleanPromptNorm) {
       txt = '';
     }
-    const mediaLines = await extractResponseMediaAndFiles(candidateNode);
-    if (mediaLines.length > 0) {
-      const mediaBlock = mediaLines.join('\n\n');
+    const mediaOut = await extractResponseMediaAndFiles(
+      candidateNode,
+      provider,
+      cleanPromptNorm,
+    );
+    if (mediaOut.hasPendingMedia) {
+      hasPendingMedia = true;
+    }
+    if (mediaOut.lines.length > 0) {
+      const mediaBlock = mediaOut.lines.join('\n\n');
       txt = txt ? `${txt}\n\n${mediaBlock}` : mediaBlock;
     }
 
@@ -1459,24 +2141,34 @@ async function pollResponseInTabScript(promptText, provider, beforeArtifactProbe
     latest.text = latest.text ? `${latest.text}\n\n${fence}` : fence;
   }
 
-  const streaming = Boolean(
-    document.querySelector('[data-is-streaming="true"], .result-streaming') ||
-      findVisible([
-        'button[data-testid="stop-button"]',
-        'button[aria-label*="Stop" i]',
-        'button[aria-label*="Cancel" i]',
-      ]),
-  );
+  const streaming = isStopGeneratingButtonVisible();
 
-  const thinkingNodeVisible = Boolean(
+  let thinkingNodeVisible = Boolean(
     findVisible([
       '.model-thoughts',
       '.ds-think-content',
       '[data-testid*="thought" i]',
       '[data-testid*="thinking" i]',
       '[data-testid*="reasoning" i]',
+      'image-loader',
+      '[class*="image-loader" i]',
+      '[data-testid*="image-loading" i]',
+      '.lottie-animation',
+      'main [role="progressbar"]',
+      'main [aria-busy="true"]',
     ]),
   );
+
+  if (!thinkingNodeVisible && provider === 'meta' && !latest.text) {
+    const mainSample = (document.querySelector('main')?.innerText || '').slice(-400).toLowerCase();
+    if (
+      mainSample.includes('show thinking') ||
+      mainSample.includes('thinking') ||
+      mainSample.includes('generating')
+    ) {
+      thinkingNodeVisible = true;
+    }
+  }
 
   const isThinking = Boolean(
     !latest.text && (streaming || thinkingNodeVisible),
@@ -1488,6 +2180,8 @@ async function pollResponseInTabScript(promptText, provider, beforeArtifactProbe
     text: latest.text,
     streaming,
     isThinking,
+    hasPendingMedia,
+    hasActionBar: hasCompletedActionBar(newestNode),
   };
 }
 
@@ -1530,14 +2224,14 @@ function releaseServiceWorker() {
   }
 }
 
-async function execSubmitScript(tabId, prompt, provider) {
+async function execSubmitScript(tabId, prompt, provider, attachments = []) {
   for (let attempt = 0; attempt < 2; attempt += 1) {
     try {
       const mainRes = await chrome.scripting.executeScript({
         target: { tabId },
         world: 'MAIN',
         func: submitPromptInTabScript,
-        args: [prompt, provider],
+        args: [prompt, provider, attachments],
       });
       if (mainRes?.[0]?.result) {
         return mainRes[0].result;
@@ -1556,7 +2250,7 @@ async function execSubmitScript(tabId, prompt, provider) {
     const isoRes = await chrome.scripting.executeScript({
       target: { tabId },
       func: submitPromptInTabScript,
-      args: [prompt, provider],
+      args: [prompt, provider, attachments],
     });
     if (isoRes?.[0]?.result) {
       return isoRes[0].result;
@@ -1577,53 +2271,131 @@ function arrayBufferToBase64(buffer) {
   return btoa(binary);
 }
 
+function detectImageMimeFromBytes(bytes, fallbackMime = 'image/png') {
+  if (!bytes || bytes.length < 4) return '';
+  if (bytes[0] === 0x89 && bytes[1] === 0x50 && bytes[2] === 0x4e && bytes[3] === 0x47) {
+    return 'image/png';
+  }
+  if (bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff) {
+    return 'image/jpeg';
+  }
+  if (bytes[0] === 0x47 && bytes[1] === 0x49 && bytes[2] === 0x46 && bytes[3] === 0x38) {
+    return 'image/gif';
+  }
+  if (
+    bytes.length >= 12 &&
+    bytes[0] === 0x52 &&
+    bytes[1] === 0x49 &&
+    bytes[2] === 0x46 &&
+    bytes[3] === 0x46 &&
+    bytes[8] === 0x57 &&
+    bytes[9] === 0x45 &&
+    bytes[10] === 0x42 &&
+    bytes[11] === 0x50
+  ) {
+    return 'image/webp';
+  }
+  return fallbackMime;
+}
+
 async function fetchImageAsCompactDataUrl(url) {
-  try {
+  async function tryFetchImage(credentialsMode) {
     const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 4500);
-    const res = await fetch(url, { credentials: 'include', signal: controller.signal });
-    clearTimeout(timer);
-    if (!res.ok) return url;
-    const contentType = (res.headers.get('content-type') || '').toLowerCase();
-    if (!contentType.startsWith('image/')) return url;
-    const blob = await res.blob();
-    if (blob.size > 8_000_000) return url;
+    const timer = setTimeout(() => controller.abort(), 5000);
+    try {
+      const res = await fetch(url, { credentials: credentialsMode, signal: controller.signal });
+      if (!res.ok) return null;
+      const contentType = (res.headers.get('content-type') || '').toLowerCase();
+      if (
+        contentType &&
+        !contentType.startsWith('image/') &&
+        !contentType.includes('octet-stream')
+      ) {
+        return null;
+      }
+      const blob = await res.blob();
+      if (blob.size > 10_000_000) return null;
+      return { blob, contentType };
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  try {
+    let fetched = await tryFetchImage('include').catch(() => null);
+    if (!fetched) {
+      fetched = await tryFetchImage('omit').catch(() => null);
+    }
+    if (!fetched) return url;
+    const { blob, contentType } = fetched;
 
     if (typeof createImageBitmap === 'function' && typeof OffscreenCanvas === 'function') {
-      const bmp = await createImageBitmap(blob);
-      for (const [maxDim, quality] of [
-        [860, 0.82],
-        [680, 0.65],
-        [520, 0.48],
-      ]) {
-        const scale = Math.min(1, maxDim / Math.max(bmp.width, bmp.height));
-        const canvas = new OffscreenCanvas(
-          Math.max(1, Math.round(bmp.width * scale)),
-          Math.max(1, Math.round(bmp.height * scale)),
-        );
-        const ctx = canvas.getContext('2d');
-        if (ctx) {
-          ctx.drawImage(bmp, 0, 0, canvas.width, canvas.height);
-          const outBlob = await canvas.convertToBlob({ type: 'image/webp', quality });
-          if (outBlob.size <= 270000) {
-            bmp.close?.();
-            const b64 = arrayBufferToBase64(await outBlob.arrayBuffer());
-            return `data:image/webp;base64,${b64}`;
+      try {
+        const bmp = await createImageBitmap(blob);
+        for (const [maxDim, quality] of [
+          [860, 0.82],
+          [680, 0.65],
+          [520, 0.48],
+        ]) {
+          const scale = Math.min(1, maxDim / Math.max(bmp.width, bmp.height));
+          const canvas = new OffscreenCanvas(
+            Math.max(1, Math.round(bmp.width * scale)),
+            Math.max(1, Math.round(bmp.height * scale)),
+          );
+          const ctx = canvas.getContext('2d');
+          if (ctx) {
+            ctx.drawImage(bmp, 0, 0, canvas.width, canvas.height);
+            const outBlob = await canvas.convertToBlob({ type: 'image/webp', quality });
+            if (outBlob.size <= 270000) {
+              bmp.close?.();
+              const b64 = arrayBufferToBase64(await outBlob.arrayBuffer());
+              return `data:image/webp;base64,${b64}`;
+            }
           }
         }
+        bmp.close?.();
+      } catch {
+        // Fallback to raw base64 check below
       }
-      bmp.close?.();
     }
 
     if (blob.size <= 270000) {
-      const mime = contentType.split(';')[0] || 'image/png';
-      const b64 = arrayBufferToBase64(await blob.arrayBuffer());
-      return `data:${mime};base64,${b64}`;
+      const buf = await blob.arrayBuffer();
+      const head = new Uint8Array(buf.slice(0, 16));
+      const cleanCt = contentType.split(';')[0].trim();
+      const mime = cleanCt.startsWith('image/')
+        ? cleanCt
+        : detectImageMimeFromBytes(head, '');
+      if (mime) {
+        return `data:${mime};base64,${arrayBufferToBase64(buf)}`;
+      }
     }
   } catch {
     // Keep original URL fallback if fetch/decode fails
   }
   return url;
+}
+
+async function execPollScript(tabId, prompt, provider, beforeArtifactProbes = []) {
+  try {
+    const mainRes = await chrome.scripting.executeScript({
+      target: { tabId },
+      world: 'MAIN',
+      func: pollResponseInTabScript,
+      args: [prompt || '', provider, beforeArtifactProbes],
+    });
+    if (mainRes?.[0]?.result) {
+      return mainRes[0].result;
+    }
+  } catch {
+    // Fallback to isolated world if MAIN world throws
+  }
+  const isoRes = await chrome.scripting.executeScript({
+    target: { tabId },
+    func: pollResponseInTabScript,
+    args: [prompt || '', provider, beforeArtifactProbes],
+  });
+  return isoRes?.[0]?.result || null;
 }
 
 async function hydrateExternalImagesInText(markdownText) {
@@ -1672,22 +2444,18 @@ async function runPollOnlyChannel(channel, runId, prompt, emit) {
     const { tabId } = await findOrCreateTabForUrl(channel.url, () => {});
     let lastText = '';
     let stableTicks = 0;
+    let emptyTicks = 0;
     const maxWaitMs = 35000;
 
     while (Date.now() - startedAt < maxWaitMs) {
       if (cancelledRuns.has(runId)) return;
 
-      const pollRes = (
-        await chrome.scripting
-          .executeScript({
-            target: { tabId },
-            func: pollResponseInTabScript,
-            args: [prompt || '', channel.provider, []],
-          })
-          .catch(() => null)
-      )?.[0]?.result;
+      const pollRes = await execPollScript(tabId, prompt || '', channel.provider, []).catch(
+        () => null,
+      );
 
       if (pollRes?.text) {
+        emptyTicks = 0;
         if (pollRes.text === lastText) {
           stableTicks += 1;
         } else {
@@ -1702,7 +2470,12 @@ async function runPollOnlyChannel(channel, runId, prompt, emit) {
           );
         }
 
-        if (!pollRes.streaming && !pollRes.isThinking && stableTicks >= 2) {
+        if (
+          !pollRes.streaming &&
+          !pollRes.isThinking &&
+          !pollRes.hasPendingMedia &&
+          stableTicks >= (pollRes.hasActionBar ? 1 : 2)
+        ) {
           const hydratedText = await hydrateExternalImagesInText(lastText);
           emit({
             type: 'PROMPTBRIDGE_CHANNEL_DONE',
@@ -1723,16 +2496,20 @@ async function runPollOnlyChannel(channel, runId, prompt, emit) {
           return;
         }
       } else if (pollRes?.isThinking) {
+        emptyTicks = 0;
         sendUpdate(
           `${channel.name} is thinking — waiting for final answer...`,
           '',
           'thinking',
         );
       } else {
-        break;
+        emptyTicks += 1;
+        if (emptyTicks >= 4) {
+          break;
+        }
       }
 
-      await sleep(1100);
+      await sleep(850);
     }
 
     if (lastText) {
@@ -1796,7 +2573,7 @@ async function runPollOnlyChannel(channel, runId, prompt, emit) {
   }
 }
 
-async function runSingleChannel(channel, runId, prompt, sourceTabId, emit) {
+async function runSingleChannel(channel, runId, prompt, sourceTabId, emit, attachments = []) {
   const startedAt = Date.now();
   retainServiceWorker();
 
@@ -1868,8 +2645,12 @@ async function runSingleChannel(channel, runId, prompt, sourceTabId, emit) {
     );
     if (cancelledRuns.has(runId)) return;
 
-    sendUpdate(`Typing prompt into ${channel.name}...`, '', 'queued');
-    let submitRes = await execSubmitScript(tabId, prompt, channel.provider);
+    const statusLabel =
+      attachments.length > 0
+        ? `Attaching files & typing prompt into ${channel.name}...`
+        : `Typing prompt into ${channel.name}...`;
+    sendUpdate(statusLabel, '', 'queued');
+    let submitRes = await execSubmitScript(tabId, prompt, channel.provider, attachments);
 
     if (submitRes && !submitRes.ok && submitRes.needsFocus && !cancelledRuns.has(runId)) {
       submitRes = await enqueueFocus(async () => {
@@ -1877,7 +2658,7 @@ async function runSingleChannel(channel, runId, prompt, sourceTabId, emit) {
         sendUpdate(`Focusing ${channel.name} tab briefly to submit prompt...`, '', 'queued');
         await chrome.tabs.update(tabId, { active: true });
         await sleep(500);
-        const focusedRes = await execSubmitScript(tabId, prompt, channel.provider);
+        const focusedRes = await execSubmitScript(tabId, prompt, channel.provider, attachments);
         await chrome.tabs.update(sourceTabId, { active: true }).catch(() => {});
         return focusedRes;
       });
@@ -1906,17 +2687,17 @@ async function runSingleChannel(channel, runId, prompt, sourceTabId, emit) {
 
     while (Date.now() - pollStarted < maxTotalWaitMs) {
       if (cancelledRuns.has(runId)) return;
-      await sleep(1200);
+      await sleep(850);
       if (cancelledRuns.has(runId)) return;
 
       let pollRes = null;
       try {
-        const execOut = await chrome.scripting.executeScript({
-          target: { tabId },
-          func: pollResponseInTabScript,
-          args: [prompt, channel.provider, submitRes.beforeArtifactProbes || []],
-        });
-        pollRes = execOut?.[0]?.result || null;
+        pollRes = await execPollScript(
+          tabId,
+          prompt,
+          channel.provider,
+          submitRes.beforeArtifactProbes || [],
+        );
         lastScriptError = '';
       } catch (execErr) {
         lastScriptError = execErr instanceof Error ? execErr.message : 'Tab script error';
@@ -1940,7 +2721,7 @@ async function runSingleChannel(channel, runId, prompt, sourceTabId, emit) {
         pollRes.count > submitRes.beforeCount ||
         (pollRes.sig && pollRes.sig !== submitRes.beforeSig);
 
-      if (pollRes.isThinking && !pollRes.text && hasTurnChanged) {
+      if (pollRes.isThinking && !pollRes.text) {
         sawThinking = true;
         if (lastStatusStage !== 'thinking') {
           lastStatusStage = 'thinking';
@@ -1954,7 +2735,7 @@ async function runSingleChannel(channel, runId, prompt, sourceTabId, emit) {
       if (isNewTurn) {
         if (pollRes.text === lastText) {
           stableTicks += 1;
-          if (!pollRes.streaming && !pollRes.isThinking && lastStatusStage !== 'confirming') {
+          if (!pollRes.streaming && !pollRes.isThinking && !pollRes.hasPendingMedia && lastStatusStage !== 'confirming') {
             lastStatusStage = 'confirming';
             sendUpdate(`Confirming ${channel.name} finished replying...`, lastText, 'streaming');
           }
@@ -1965,10 +2746,21 @@ async function runSingleChannel(channel, runId, prompt, sourceTabId, emit) {
           sendUpdate(`Receiving reply from ${channel.name}...`, lastText, 'streaming');
         }
 
-        if ((!pollRes.streaming && !pollRes.isThinking && stableTicks >= 3) || stableTicks >= 16) {
+        const readyToConfirm =
+          !pollRes.streaming &&
+          !pollRes.isThinking &&
+          !pollRes.hasPendingMedia &&
+          stableTicks >= (pollRes.hasActionBar ? 1 : 2);
+        if (readyToConfirm || (!pollRes.hasPendingMedia && stableTicks >= 16)) {
           const finalText = await hydrateExternalImagesInText(lastText);
           sendSuccess(finalText);
           return;
+        }
+      } else if (pollRes.streaming || pollRes.isThinking) {
+        sawThinking = true;
+        if (lastStatusStage !== 'thinking') {
+          lastStatusStage = 'thinking';
+          sendUpdate(`${channel.name} is generating reply...`, '', 'thinking');
         }
       } else if (!lastText && !sawThinking && Date.now() - pollStarted > maxIdleWaitMs) {
         break;
@@ -2001,6 +2793,7 @@ async function runSingleChannel(channel, runId, prompt, sourceTabId, emit) {
 function handleMessage(msg, sourceTabId, emit) {
   if (!msg || typeof msg !== 'object') return;
   const { runId, prompt, channels } = msg;
+  const attachments = Array.isArray(msg.attachments) ? msg.attachments : [];
 
   if (msg.type === 'CANCEL_RUN') {
     markRunCancelled(runId);
@@ -2025,7 +2818,7 @@ function handleMessage(msg, sourceTabId, emit) {
 
   if (msg.type === 'DISPATCH_PROMPT') {
     for (const channel of channels) {
-      void runSingleChannel(channel, runId, prompt, sourceTabId, emit);
+      void runSingleChannel(channel, runId, prompt || '', sourceTabId, emit, attachments);
     }
   }
 }
